@@ -74,6 +74,13 @@ function confirmPulse(el, label) {
 // ---------------------------------------------------------------- overlays + Android back
 const stack = [];
 let swallowPop = 0;
+// history.back() lands asynchronously; a layer opened while one is in flight waits for it,
+// otherwise the late "back" would pop the new layer's entry instead of the old one.
+const pendingPush = [];
+function pushLayer(name) {
+  if (swallowPop) pendingPush.push(name);
+  else history.pushState({ layer: name }, '');
+}
 function openLayer(el, name, { instant = false } = {}) {
   if (stack.includes(el)) return;
   if (instant) { el.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => (el.style.transition = ''))); }
@@ -82,7 +89,8 @@ function openLayer(el, name, { instant = false } = {}) {
   el.setAttribute('aria-hidden', 'false');
   document.body.dataset.overlay = name;
   $('#scrim').classList.toggle('show', stack.some((x) => x.classList.contains('sheet') || x.classList.contains('menu')));
-  history.pushState({ layer: name }, '');
+  el.dataset.layer = name;
+  pushLayer(name);
 }
 function closeLayer(el, { fromPop = false, instant = false } = {}) {
   const i = stack.indexOf(el);
@@ -98,10 +106,18 @@ function closeLayer(el, { fromPop = false, instant = false } = {}) {
   el.dispatchEvent(new Event('closed'));
   if (!stack.length) delete document.body.dataset.overlay;
   $('#scrim').classList.toggle('show', stack.some((x) => x.classList.contains('sheet') || x.classList.contains('menu')));
-  if (!fromPop) { swallowPop++; history.back(); }
+  if (!fromPop) {
+    const queued = pendingPush.indexOf(el.dataset.layer);
+    if (queued >= 0) pendingPush.splice(queued, 1); // its entry was never pushed
+    else { swallowPop++; history.back(); }
+  }
 }
 window.addEventListener('popstate', () => {
-  if (swallowPop) { swallowPop--; return; }
+  if (swallowPop) {
+    swallowPop--;
+    if (!swallowPop) while (pendingPush.length) history.pushState({ layer: pendingPush.shift() }, '');
+    return;
+  }
   const top = stack[stack.length - 1];
   if (top) top.dataset.morph && !calm() ? morph(top, $(top.dataset.morph), () => closeLayer(top, { fromPop: true, instant: true })) : closeLayer(top, { fromPop: true });
 });
@@ -155,12 +171,10 @@ async function reload({ goTo } = {}) {
 }
 
 // the index card in the dock: next card number, today, and a prompt that changes per page
-const CARD_PROMPTS = ['What if…', 'One idea, half-formed…', 'Today I noticed…', 'Note to future me…', 'The thing I keep thinking about…', 'Tomorrow I want to…', 'Something worth keeping…', 'A better way to…'];
+const CARD_PROMPTS = ['Write a thought…', 'What if…', 'Today I noticed…', 'Note to future me…', 'One idea, half-formed…', 'Tomorrow I want to…', 'Something worth keeping…', 'A better way to…'];
 function paintCard() {
   const n = S.entries.length + 1;
   const d = new Date();
-  $('#ic-no').textContent = 'No. ' + String(n).padStart(2, '0');
-  $('#ic-date').textContent = `${DAYS[d.getDay()].slice(0, 3)} ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
   $('#ic-prompt').textContent = CARD_PROMPTS[(n + d.getDate()) % CARD_PROMPTS.length];
 }
 
