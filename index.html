@@ -42,17 +42,21 @@
   </main>
 
   <footer class="dock" id="dock">
-    <button class="index-card" id="btn-write" aria-label="Write a page">
-      <span class="ic-head"><span id="ic-no">No. 01</span><span id="ic-date"></span></span>
-      <span class="ic-line"><span class="ic-prompt" id="ic-prompt">What if…</span><span class="ic-caret" aria-hidden="true"></span></span>
-      <span class="ic-hole" aria-hidden="true"></span>
+    <button class="leather-strip" id="btn-write">
+      <svg class="ls-pen" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/></svg>
+      <span class="ls-prompt">Add entry</span>
     </button>
-    <button class="brass-plate" id="btn-mic" aria-label="Speak a page">
-      <span class="bp-screw" aria-hidden="true"></span><span class="bp-screw r" aria-hidden="true"></span>
-      <span class="bp-label">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
-        <span>Speak</span>
-      </span>
+    <button class="wax-seal" id="btn-mic" aria-label="Speak a page">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <radialGradient id="waxg" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="var(--wax-hi)"/><stop offset=".55" stop-color="var(--wax)"/><stop offset="1" stop-color="var(--wax-lo)"/></radialGradient>
+        </defs>
+        <path class="ws-body" d="M62.1 29.5 Q63.3 32.0 63.2 34.7 Q63.1 37.5 62.4 40.1 Q61.7 42.8 59.5 44.7 Q57.2 46.6 55.6 48.5 Q53.9 50.4 51.9 51.8 Q49.9 53.3 47.8 54.5 Q45.7 55.7 44.3 58.8 Q42.9 61.9 40.1 62.1 Q37.4 62.4 34.7 60.9 Q32.0 59.5 29.7 58.8 Q27.4 58.2 25.1 57.8 Q22.7 57.5 20.1 57.4 Q17.4 57.2 14.6 56.7 Q11.7 56.2 9.7 54.3 Q7.7 52.4 6.1 50.1 Q4.5 47.9 3.8 45.2 Q3.1 42.5 3.3 39.8 Q3.5 37.0 4.5 34.5 Q5.5 32.0 6.1 29.8 Q6.7 27.5 6.5 25.1 Q6.2 22.6 7.2 20.4 Q8.2 18.3 7.7 14.7 Q7.2 11.2 10.1 10.2 Q12.9 9.3 15.1 7.9 Q17.3 6.6 19.7 5.6 Q22.0 4.6 24.5 3.7 Q26.9 2.8 29.4 1.9 Q32.0 1.1 34.6 1.6 Q37.2 2.2 39.8 2.9 Q42.4 3.5 44.4 5.2 Q46.5 6.9 47.8 9.2 Q49.2 11.5 50.4 13.5 Q51.7 15.5 52.7 17.4 Q53.8 19.4 55.4 21.1 Q57.1 22.9 59.0 24.9 Q60.8 26.9 62.1 29.5 Z" fill="url(#waxg)"/>
+        <circle class="ws-ring" cx="32" cy="32" r="20.5"/>
+        <g class="ws-mic" transform="translate(20 19.5)">
+          <rect x="8.5" y="1" width="7" height="13" rx="3.5"/><path d="M4 11a8 8 0 0 0 16 0M12 19v4M8.5 23h7"/>
+        </g>
+      </svg>
     </button>
   </footer>
 
@@ -65,6 +69,7 @@
       <button class="ribbon-btn sm" id="composer-next"><span>Continue</span></button>
     </div>
     <textarea id="composer-text" class="composer-text" placeholder="What if…" spellcheck="true"></textarea>
+    <div class="draw-preview" id="composer-drawing" hidden></div>
     <div class="composer-foot">
       <button class="ink-link dictate" id="composer-dictate">
         <span class="swap-icon" aria-hidden="true">
@@ -72,6 +77,10 @@
           <svg class="i-b" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
         </span>
         <span>Dictate</span>
+      </button>
+      <button class="ink-link" id="composer-draw">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21c3-1 5-3 6-6l8.5-8.5a2.1 2.1 0 0 0-3-3L6 12c-3 1-5 3-6 6"/><path d="M13 5l3 3"/></svg>
+        <span>Draw</span>
       </button>
       <span class="count" id="composer-count"></span>
     </div>
@@ -118,6 +127,12 @@
         </div>
       </div>
 
+      <div class="field" id="draw-field">
+        <div class="field-label">Drawing <span class="muted">sits on the page under your words</span></div>
+        <div class="draw-preview" id="finish-drawing" hidden></div>
+        <button class="tape new draw-add" id="finish-draw-add">+ Draw on this page</button>
+      </div>
+
       <div class="field" id="todo-field" hidden>
         <div class="field-label">Plans spotted <span class="muted">ticked ones go to Tasks</span></div>
         <div class="todo-picker" id="todo-picker"></div>
@@ -133,6 +148,26 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H12v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13Z"/><path d="M12 4h6.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H12"/></svg>
         <span id="finish-bind-label">Bind into book</span>
       </button>
+    </div>
+  </section>
+
+  <!-- Drawing pad -->
+  <section class="drawpad" id="drawpad" aria-hidden="true" aria-label="Drawing pad">
+    <div class="dp-head">
+      <button class="ink-link" id="dp-cancel">Cancel</button>
+      <span class="sheet-title">Draw on the page</span>
+      <button class="ribbon-btn sm" id="dp-done"><span>Done</span></button>
+    </div>
+    <div class="dp-stage"><canvas aria-label="Drawing area"></canvas></div>
+    <div class="dp-tools">
+      <div class="dp-inks" role="radiogroup" aria-label="Ink colour"></div>
+      <div class="dp-row">
+        <div class="dp-nibs" role="radiogroup" aria-label="Nib size"></div>
+        <span class="dp-sep" aria-hidden="true"></span>
+        <button class="dp-tool" data-dp="eraser" aria-label="Eraser: tap or drag across a stroke to remove it" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 20h12M5.5 14.5l7-7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L13 19H9.5l-4-4a1.4 1.4 0 0 1 0-.5Z"/><path d="M9.5 10.5l5 5"/></svg></button>
+        <button class="dp-tool" data-dp="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button class="dp-tool" data-dp="clear" aria-label="Clear drawing"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
+      </div>
     </div>
   </section>
 
