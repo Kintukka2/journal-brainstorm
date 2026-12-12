@@ -106,6 +106,17 @@ async function reload({ goTo } = {}) {
   S.entries = (await store.all('entries')).sort((a, b) => a.createdAt - b.createdAt);
   S.tasks = await store.all('tasks');
   book.setEntries(S.entries, { goTo });
+  paintCard();
+}
+
+// the index card in the dock: next card number, today, and a prompt that changes per page
+const CARD_PROMPTS = ['What if…', 'One idea, half-formed…', 'Today I noticed…', 'Note to future me…', 'The thing I keep thinking about…', 'Tomorrow I want to…', 'Something worth keeping…', 'A better way to…'];
+function paintCard() {
+  const n = S.entries.length + 1;
+  const d = new Date();
+  $('#ic-no').textContent = 'No. ' + String(n).padStart(2, '0');
+  $('#ic-date').textContent = `${DAYS[d.getDay()].slice(0, 3)} ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+  $('#ic-prompt').textContent = CARD_PROMPTS[(n + d.getDate()) % CARD_PROMPTS.length];
 }
 
 // ---------------------------------------------------------------- composer
@@ -114,6 +125,7 @@ const ta = $('#composer-text');
 function openComposer(prefill = '') {
   $('#composer-date').textContent = fmtLong(Date.now());
   ta.value = prefill || localStorage.getItem('folio:draft') || '';
+  ta.placeholder = $('#ic-prompt').textContent;
   updateCount();
   openLayer(composer, 'composer');
   setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 260);
@@ -500,6 +512,7 @@ async function bind() {
   S.entries = (await store.all('entries')).sort((a, b) => a.createdAt - b.createdAt);
   S.tasks = await store.all('tasks');
   book.setEntries(S.entries, { silent: true });
+  paintCard();
   const target = book.indexOfEntry(id);
   if (target === book.index) { book.paint(); }
   else await book.go(target);
@@ -890,5 +903,9 @@ The ledger (top left) finds anything by word, tape or day, and keeps your tasks.
   if (p.get('do') === 'write') setTimeout(() => openComposer(), 300);
   if (p.get('do') === 'tasks') setTimeout(() => { openLayer(ledger, 'ledger'); setTab('tasks'); }, 300);
   if (p.get('do')) history.replaceState(null, '', location.pathname);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !window.__reloaded) { window.__reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+  }
 })();

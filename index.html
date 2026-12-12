@@ -44,17 +44,18 @@
   </main>
 
   <footer class="dock" id="dock">
-    <div class="slip dock-slip">
-      <span class="slip-tape" aria-hidden="true"></span>
-      <button class="slip-write" id="btn-write">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/></svg>
-        <span>Write a thought…</span>
-      </button>
-      <button class="ribbon-btn speak" id="btn-mic" aria-label="Speak a voice entry">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-        <span>Speak</span>
-      </button>
-    </div>
+    <button class="index-card" id="btn-write" aria-label="Write a thought">
+      <span class="ic-head"><span id="ic-no">No. 01</span><span id="ic-date"></span></span>
+      <span class="ic-line"><span class="ic-prompt" id="ic-prompt">What if…</span><span class="ic-caret" aria-hidden="true"></span></span>
+      <span class="ic-hole" aria-hidden="true"></span>
+    </button>
+    <button class="brass-plate" id="btn-mic" aria-label="Speak a voice entry">
+      <span class="bp-screw" aria-hidden="true"></span><span class="bp-screw r" aria-hidden="true"></span>
+      <span class="bp-label">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
+        <span>speak</span>
+      </span>
+    </button>
   </footer>
 
   <!-- Composer -->

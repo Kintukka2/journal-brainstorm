@@ -1,5 +1,5 @@
 // Folio service worker: offline shell + runtime cache for fonts.
-const VERSION = 'folio-v2';
+const VERSION = 'folio-v3';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/book.js', 'js/nlp.js', 'js/store.js', 'js/tasks.js', 'js/util.js', 'js/visuals.js', 'js/voice.js', 'js/ai.js',
@@ -32,11 +32,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.origin !== location.origin) return;
-  // stale-while-revalidate for the app shell
+  // network-first for the app shell so updates land straight away; cache keeps it working offline
   e.respondWith(caches.open(VERSION).then(async (c) => {
-    const hit = await c.match(request, { ignoreSearch: request.mode === 'navigate' });
-    const net = fetch(request).then((res) => { if (res.ok) c.put(request, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
+    try {
+      const res = await fetch(request, { cache: 'no-cache' });
+      if (res.ok) c.put(request, res.clone());
+      return res;
+    } catch {
+      return (await c.match(request, { ignoreSearch: request.mode === 'navigate' })) || (await c.match('index.html'));
+    }
   }));
 });
 
