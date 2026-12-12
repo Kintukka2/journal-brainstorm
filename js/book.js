@@ -6,6 +6,7 @@ const PERSPECTIVE = 3400;
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const easeOutQuart = (t) => 1 - Math.pow(1 - t, 4);
 import { render as renderVisual, CAPTIONS } from './visuals.js';
+import { drawingSvg } from './drawpad.js';
 
 const PROMPTS = [
   'What if…',
@@ -152,6 +153,7 @@ export class Book {
         <h2 class="pg-title">${esc(e.title || 'Untitled')}</h2>
         ${e.tags?.length ? `<div class="pg-tags">${e.tags.map((t) => `<span class="tape ${this.tapeClass(t)}">${esc(t)}</span>`).join('')}</div>` : ''}
         <div class="pg-body">${bodyHtml(e.body)}</div>
+        ${e.drawing ? `<figure class="pg-drawing">${drawingSvg(e.drawing)}</figure>` : ''}
         ${e.visual ? `<figure class="pg-visual"><figcaption>fig. ${i} — ${esc(captionFor(e.visual))}</figcaption></figure>` : ''}
         ${todo}
         <div class="pg-foot"><span>${i}</span></div>

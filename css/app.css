@@ -748,3 +748,49 @@ textarea:focus-visible, input:focus-visible { outline: none; }
 .wax-seal:active { transform: scale(.9) rotate(-4deg); filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .6)); }
 .wax-seal::after { content: ''; position: absolute; inset: 10px 18px auto auto; width: 12px; height: 7px; border-radius: 50%; background: rgba(255, 230, 220, .28); transform: rotate(-30deg); filter: blur(1px); pointer-events: none; }
 @keyframes caret { 50% { opacity: 0; } }
+
+/* =====================================================================
+   Drawing pad
+   ===================================================================== */
+.drawpad { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; color: var(--ink);
+  padding: calc(6px + var(--safe-t)) 0 calc(10px + var(--safe-b));
+  background: radial-gradient(circle, rgba(80, 55, 40, .13) 1px, transparent 1.3px) 9px 12px / 19px 19px, var(--sheet);
+  opacity: 0; pointer-events: none; transform: translateY(16px); transition: opacity .18s var(--ease), transform .22s var(--ease); }
+.drawpad.open { opacity: 1; pointer-events: auto; transform: none; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; }
+.dp-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 6px 14px; }
+.dp-stage canvas { display: block; touch-action: none; border-radius: 2px; cursor: crosshair;
+  background: radial-gradient(circle, rgba(80, 55, 40, .2) 1px, transparent 1.4px) 0 0 / 18px 18px, var(--paper);
+  box-shadow: inset 0 0 0 1px rgba(60, 40, 30, .1), 0 14px 26px -16px rgba(0, 0, 0, .45); }
+.drawpad.erasing .dp-stage canvas { cursor: cell; }
+.dp-tools { padding: 8px 14px 0; display: flex; flex-direction: column; gap: 10px; }
+.dp-inks { display: flex; justify-content: space-between; gap: 6px; }
+.dp-ink { width: 44px; height: 44px; display: grid; place-items: center; position: relative; }
+.dp-ink::before { content: ''; width: 28px; height: 28px; background: var(--c); border-radius: 52% 48% 55% 45% / 47% 55% 45% 53%;
+  box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .25), inset 0 2px 2px rgba(255, 255, 255, .25), 0 0 0 1px rgba(60, 40, 30, .18); transition: transform .2s var(--spring); }
+.dp-ink.on::before { transform: scale(1.18) rotate(-8deg); }
+.dp-ink.on::after { content: ''; position: absolute; bottom: 2px; width: 14px; height: 2.5px; border-radius: 2px; background: var(--ink); }
+.dp-row { display: flex; align-items: center; gap: 4px; }
+.dp-nibs { display: flex; gap: 2px; flex: 1; }
+.dp-nib { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 4px; }
+.dp-nib i { width: var(--s); height: var(--s); border-radius: 50%; background: var(--dp-ink, var(--ink)); box-shadow: 0 0 0 1px rgba(60, 40, 30, .2); }
+.dp-nib.on { background: rgba(60, 40, 30, .09); box-shadow: inset 0 0 0 1.5px rgba(60, 40, 30, .35); }
+.dp-sep { width: 1px; height: 26px; background: rgba(60, 40, 30, .18); margin: 0 6px; }
+.dp-tool { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 4px; color: var(--ink-soft); }
+.dp-tool:disabled { opacity: .3; }
+.dp-tool.on { color: var(--ink); background: rgba(60, 40, 30, .09); box-shadow: inset 0 0 0 1.5px rgba(60, 40, 30, .35); }
+
+/* drawing previews (writing sheet + finishing sheet) */
+.draw-preview { display: flex; align-items: center; gap: 12px; margin: 0 20px 8px; padding: 8px 10px; border-left: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--paper-2) 55%, transparent); }
+.finish .draw-preview { margin: 0 0 4px; }
+.dpv-art { width: 96px; height: 72px; flex: none; display: grid; place-items: center; background: var(--paper); border-radius: 2px; box-shadow: 0 6px 12px -8px rgba(0, 0, 0, .5); padding: 4px; }
+.dpv-art svg { width: 100%; height: 100%; }
+.dpv-actions { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.draw-add { margin-top: 2px; }
+
+/* a drawing bound into a page */
+.pg-drawing { margin: 10px 0 14px; display: flex; justify-content: center; }
+.pg-drawing svg { width: 100%; height: auto; max-height: 380px; }
+.composer-foot { gap: 6px; }
+.composer-foot .count { margin-left: auto; }

@@ -69,6 +69,7 @@
       <button class="ribbon-btn sm" id="composer-next"><span>Continue</span></button>
     </div>
     <textarea id="composer-text" class="composer-text" placeholder="What if…" spellcheck="true"></textarea>
+    <div class="draw-preview" id="composer-drawing" hidden></div>
     <div class="composer-foot">
       <button class="ink-link dictate" id="composer-dictate">
         <span class="swap-icon" aria-hidden="true">
@@ -76,6 +77,10 @@
           <svg class="i-b" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
         </span>
         <span>Dictate</span>
+      </button>
+      <button class="ink-link" id="composer-draw">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21c3-1 5-3 6-6l8.5-8.5a2.1 2.1 0 0 0-3-3L6 12c-3 1-5 3-6 6"/><path d="M13 5l3 3"/></svg>
+        <span>Draw</span>
       </button>
       <span class="count" id="composer-count"></span>
     </div>
@@ -122,6 +127,12 @@
         </div>
       </div>
 
+      <div class="field" id="draw-field">
+        <div class="field-label">Drawing <span class="muted">sits on the page under your words</span></div>
+        <div class="draw-preview" id="finish-drawing" hidden></div>
+        <button class="tape new draw-add" id="finish-draw-add">+ Draw on this page</button>
+      </div>
+
       <div class="field" id="todo-field" hidden>
         <div class="field-label">Plans spotted <span class="muted">ticked ones go to Tasks</span></div>
         <div class="todo-picker" id="todo-picker"></div>
@@ -137,6 +148,26 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H12v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13Z"/><path d="M12 4h6.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H12"/></svg>
         <span id="finish-bind-label">Bind into book</span>
       </button>
+    </div>
+  </section>
+
+  <!-- Drawing pad -->
+  <section class="drawpad" id="drawpad" aria-hidden="true" aria-label="Drawing pad">
+    <div class="dp-head">
+      <button class="ink-link" id="dp-cancel">Cancel</button>
+      <span class="sheet-title">Draw on the page</span>
+      <button class="ribbon-btn sm" id="dp-done"><span>Done</span></button>
+    </div>
+    <div class="dp-stage"><canvas aria-label="Drawing area"></canvas></div>
+    <div class="dp-tools">
+      <div class="dp-inks" role="radiogroup" aria-label="Ink colour"></div>
+      <div class="dp-row">
+        <div class="dp-nibs" role="radiogroup" aria-label="Nib size"></div>
+        <span class="dp-sep" aria-hidden="true"></span>
+        <button class="dp-tool" data-dp="eraser" aria-label="Eraser: tap or drag across a stroke to remove it" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 20h12M5.5 14.5l7-7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L13 19H9.5l-4-4a1.4 1.4 0 0 1 0-.5Z"/><path d="M9.5 10.5l5 5"/></svg></button>
+        <button class="dp-tool" data-dp="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button class="dp-tool" data-dp="clear" aria-label="Clear drawing"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
+      </div>
     </div>
   </section>
 

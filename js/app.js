@@ -6,6 +6,7 @@ import { candidates, render as renderVisual, VISUAL_LABELS } from './visuals.js'
 import { Dictation, voiceSupported } from './voice.js';
 import * as tasksMod from './tasks.js';
 import * as native from './native.js';
+import { DrawPad, drawingSvg, hasDrawing } from './drawpad.js';
 
 const S = {
   entries: [],
@@ -180,9 +181,19 @@ function paintCard() {
 // ---------------------------------------------------------------- composer
 const composer = $('#composer');
 const ta = $('#composer-text');
+let composerDrawing = null;
+function loadDraftDrawing() { try { return JSON.parse(localStorage.getItem('folio:draft-drawing') || 'null'); } catch { return null; } }
+function setComposerDrawing(dr) {
+  composerDrawing = hasDrawing(dr) ? dr : null;
+  if (composerDrawing) localStorage.setItem('folio:draft-drawing', JSON.stringify(composerDrawing));
+  else localStorage.removeItem('folio:draft-drawing');
+  paintDrawPreview($('#composer-drawing'), composerDrawing, () => editDrawing(composerDrawing).then((r) => r && setComposerDrawing(r.drawing)), () => setComposerDrawing(null));
+  updateCount();
+}
 function openComposer(prefill = '') {
   $('#composer-date').textContent = fmtLong(Date.now());
   ta.value = prefill || localStorage.getItem('folio:draft') || '';
+  setComposerDrawing(loadDraftDrawing());
   updateCount();
   composer.dataset.morph = '#btn-write';
   morph($('#btn-write'), composer, () => openLayer(composer, 'composer', { instant: true }));
@@ -191,7 +202,7 @@ function openComposer(prefill = '') {
 function updateCount() {
   const w = (ta.value.match(/\S+/g) || []).length;
   $('#composer-count').textContent = w ? `${w} word${w === 1 ? '' : 's'}` : '';
-  $('#composer-next').disabled = !ta.value.trim();
+  $('#composer-next').disabled = !ta.value.trim() && !composerDrawing;
 }
 ta.addEventListener('input', () => { localStorage.setItem('folio:draft', ta.value); updateCount(); });
 composer.addEventListener('closed', () => stopInlineDictation());
@@ -199,11 +210,41 @@ $('#btn-write').addEventListener('click', () => openComposer());
 $('#composer-next').addEventListener('click', async () => {
   await stopInlineDictation();
   const text = ta.value.trim();
-  if (!text) return;
+  if (!text && !composerDrawing) return;
   const src = composer.dataset.spoken ? 'voice' : 'text';
   delete composer.dataset.spoken;
-  openFinish({ text: nlp.tidyTyped(text), source: src });
+  openFinish({ text: nlp.tidyTyped(text), source: src, drawing: composerDrawing });
 });
+
+$('#composer-draw').addEventListener('click', async () => {
+  await stopInlineDictation();
+  const r = await editDrawing(composerDrawing);
+  if (r) setComposerDrawing(r.drawing);
+});
+
+// ---------------------------------------------------------------- drawing pad
+const drawpadEl = $('#drawpad');
+const pad = new DrawPad(drawpadEl);
+let padOpen = false;
+/** Open the pad on a drawing; resolves { drawing } on Done, undefined on Cancel/back. */
+function editDrawing(drawing) {
+  if (padOpen) return Promise.resolve();
+  padOpen = true;
+  const done = pad.open(drawing);
+  openLayer(drawpadEl, 'drawpad');
+  return done.finally(() => { padOpen = false; });
+}
+$('#dp-done').addEventListener('click', () => { confirmPulse($('#dp-done'), 'Done ✓'); haptic([5, 30, 5]); pad.finish(true); setTimeout(() => closeLayer(drawpadEl), 220); });
+$('#dp-cancel').addEventListener('click', () => closeLayer(drawpadEl));
+drawpadEl.addEventListener('closed', () => pad.finish(false)); // back gesture or cancel; no-op after Done
+
+function paintDrawPreview(box, drawing, onEdit, onRemove) {
+  if (!hasDrawing(drawing)) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="dpv-art">${drawingSvg(drawing)}</div><div class="dpv-actions"><button class="ink-link" data-act="edit">Edit drawing</button><button class="ink-link danger" data-act="remove">Remove</button></div>`;
+  box.querySelector('[data-act=edit]').onclick = onEdit;
+  box.querySelector('[data-act=remove]').onclick = onRemove;
+}
 
 let inline = null;
 $('#composer-dictate').addEventListener('click', () => {
@@ -355,7 +396,7 @@ const tapeHtml = (t, extra = '') => `<span class="tape ${tapeClass(t)} ${extra}"
 // ---------------------------------------------------------------- finishing touches
 const finish = $('#finish');
 
-function openFinish({ text, raw, source, editing }) {
+function openFinish({ text, raw, source, editing, drawing }) {
   const known = tapeNames();
   const d = editing
     ? {
@@ -368,17 +409,19 @@ function openFinish({ text, raw, source, editing }) {
         todos: [],
         visual: editing.visual || null,
         aiVisual: editing.aiVisual || null,
+        drawing: editing.drawing || null,
         titleTouched: true,
       }
     : {
         source,
         raw: raw || text,
-        title: nlp.autoTitle(text),
+        title: text ? nlp.autoTitle(text) : 'A drawing',
         body: text,
         tags: [],
         todos: nlp.extractTodos(text).map((t) => ({ ...t, keep: true })),
         visual: null,
         aiVisual: null,
+        drawing: hasDrawing(drawing) ? drawing : null,
       };
   d.suggested = nlp.suggestTags(d.body, known).filter((t) => known.includes(t));
   S.draft = d;
@@ -390,6 +433,7 @@ function openFinish({ text, raw, source, editing }) {
   paintTags();
   paintTodos();
   paintVisuals();
+  paintFinishDrawing();
   openLayer(finish, 'finish');
   requestAnimationFrame(() => autoGrow($('#finish-body')));
   if (!editing && S.settings.apiKey && S.settings.aiPolish) runPolish(d, known);
@@ -538,12 +582,24 @@ function paintVisuals() {
   );
 }
 
+function paintFinishDrawing() {
+  const d = S.draft;
+  paintDrawPreview($('#finish-drawing'), d.drawing,
+    () => editDrawing(d.drawing).then((r) => { if (r && S.draft === d) { d.drawing = r.drawing; paintFinishDrawing(); } }),
+    () => { d.drawing = null; paintFinishDrawing(); });
+  $('#finish-draw-add').hidden = hasDrawing(d.drawing);
+}
+$('#finish-draw-add').addEventListener('click', () => {
+  const d = S.draft;
+  editDrawing(d.drawing).then((r) => { if (r && S.draft === d) { d.drawing = r.drawing; paintFinishDrawing(); } });
+});
+
 $('#finish-bind').addEventListener('click', bind);
 async function bind() {
   const d = S.draft;
   if (!d) return;
   const body = $('#finish-body').value.trim();
-  if (!body) return toast('Add a few words before binding the page.');
+  if (!body && !hasDrawing(d.drawing)) return toast('Add a few words or a drawing before binding the page.');
   const id = d.editingId || uid();
   const prev = S.entries.find((e) => e.id === id);
   const entry = {
@@ -551,11 +607,12 @@ async function bind() {
     id,
     createdAt: d.createdAt || Date.now(),
     updatedAt: Date.now(),
-    title: $('#finish-title').value.trim() || nlp.autoTitle(body),
+    title: $('#finish-title').value.trim() || (body ? nlp.autoTitle(body) : 'A drawing'),
     body,
     tags: d.tags.filter((t) => t in registry()),
     visual: d.visual ? { type: d.visual.type, data: d.visual.data, ai: !!d.visual.ai } : null,
     aiVisual: d.aiVisual || null,
+    drawing: hasDrawing(d.drawing) ? d.drawing : null,
     source: d.source || 'text',
   };
   await store.put('entries', entry);
@@ -563,7 +620,7 @@ async function bind() {
   for (const t of d.todos.filter((t) => t.keep && !existing.includes(t.text.toLowerCase()))) {
     await store.put('tasks', { id: uid(), entryId: id, text: t.text, due: t.due || null, done: false, createdAt: Date.now() });
   }
-  if (!d.editingId) localStorage.removeItem('folio:draft');
+  if (!d.editingId) { localStorage.removeItem('folio:draft'); localStorage.removeItem('folio:draft-drawing'); composerDrawing = null; }
   S.draft = null;
   haptic([6, 40, 10]);
   confirmPulse($('#finish-bind'), d.editingId ? 'Saved ✓' : 'Bound ✓');
@@ -661,7 +718,7 @@ function resultCard(e, q) {
       <div class="r-snip">${html}</div>
       ${e.tags?.length ? `<div class="r-tags">${e.tags.map((t) => tapeHtml(t, 'xs')).join('')}</div>` : ''}
     </div>
-    ${e.visual ? '<span class="r-vis" title="has sketch">✎</span>' : ''}
+    ${e.visual || e.drawing ? '<span class="r-vis" title="has a sketch or drawing">✎</span>' : ''}
   </button>`;
 }
 function bindResults(box) {
