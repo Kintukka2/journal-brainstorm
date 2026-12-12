@@ -86,6 +86,8 @@ export function cleanTranscript(input) {
 export function tidyTyped(text) {
   return (text || '')
     .replace(/\bi\b/g, 'I')
+    .replace(/\bi'(m|ll|ve|d)\b/g, "I'$1")
+    .replace(/(^|[.!?]\s+|\n\s*)([a-z])/g, (m, a, b) => a + b.toUpperCase())
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -111,11 +113,13 @@ export function keywords(text, n = 8) {
 
 const LEAD = /^(so|okay|ok|alright|hey|well|and|but|basically|honestly|i think|i guess|i feel like|i was thinking|i've been thinking|thinking about|for this thing|idea|about)[,:]?\s+/i;
 
+const INTENT = /^(i|we)\s+(really\s+)?(want|wanna|need|have|would like|'d like|'m going|am going|plan|should|could|gotta|got)\s*(to\s+)?/i;
+
 export function autoTitle(text) {
   const first = splitSentences(text.replace(/\n+/g, ' '))[0] || text;
   let t = first.replace(/[.!?…]+$/, '');
-  for (let i = 0; i < 4; i++) t = t.replace(LEAD, '');
-  t = t.split(/[,;:]| — | - /)[0];
+  for (let i = 0; i < 4; i++) t = t.replace(LEAD, '').replace(INTENT, '');
+  t = t.split(/[,;:]| — | - | so that | because /)[0].replace(/\s+(today|tonight|tomorrow)$/i, '');
   let ws = t.split(/\s+/).filter(Boolean);
   if (ws.length > 7) {
     ws = ws.slice(0, 6);
@@ -305,4 +309,108 @@ export function ideaBranches(text) {
   const kw = keywords(text, 12).map((k) => k.word);
   const scored = ss.map((s) => ({ s, score: words(s).filter((w) => kw.includes(w.replace(/s$/, ''))).length + (/\b(what if|could|maybe|idea|feature|add)\b/i.test(s) ? 2 : 0) }));
   return scored.sort((a, b) => b.score - a.score).slice(0, 6).map((x) => short(x.s, 4));
+}
+
+
+// ---------- Extractors for page sketches ----------
+
+/** "everything from A, B, C and D" → { center, items } */
+export function enumeration(text, title = '') {
+  const ss = splitSentences(text.replace(/\n+/g, ' '));
+  let best = null;
+  for (const s of ss) {
+    const commas = (s.match(/,/g) || []).length;
+    if (commas < 2) continue;
+    const m = s.match(/^(.*?)\b(?:everything from|including|such as|like|from|with|:|—| - )\s+(.*)$/i);
+    const head = m ? m[1] : '';
+    let list = m && (m[2].match(/,/g) || []).length >= 2 ? m[2] : s;
+    const items = list
+      .replace(/\b(etc\.?|and so on|and more)\b/gi, '')
+      .split(/,|;|\band\b|\bplus\b|&/i)
+      .map((x) => x.replace(/^\s*(also|the|a|an|some|all)\s+/i, '').replace(/[.!?]+$/, '').trim())
+      .filter((x) => x && x.split(/\s+/).length <= 6 && x.length > 2)
+      .map((x) => short(x, 4));
+    if (items.length >= 3 && (!best || items.length > best.items.length)) best = { head, items: [...new Set(items)].slice(0, 6) };
+  }
+  const bullets = text.split('\n').map((l) => l.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+)/)?.[1]).filter(Boolean);
+  if (!best && bullets.length >= 3) best = { head: '', items: bullets.slice(0, 6).map((b) => short(b, 3)) };
+  if (!best) return null;
+  const centerSrc = best.head && best.head.split(/\s+/).length <= 10 ? best.head : title;
+  let center = centerSrc.replace(/\s*-\s*all in \d.*$/i, '');
+  for (let i = 0; i < 3; i++) center = center.replace(LEAD, '').replace(INTENT, '').replace(/^(make|build|create|do|start|get)\s+(a|an|the|my)?\s*/i, '').replace(/\s+(that|which|who)\s+(has|have|is|are).*$/i, '');
+  return { center: short(center || title, 4), items: best.items };
+}
+
+const SHIFT_VERB = /\b(update|updating|overhaul|overhauling|redesign|redesigning|revamp|revamping|refactor|refactoring|rebuild|rebuilding|redo|improve|improving|upgrade|upgrading|rework|reworking|change|changing|fix|fixing|clean up|tidy up|reorganis\w*|reorganiz\w*|move|moving|switch|switching|turn)\b/i;
+
+/** "update the training hub - full overhaul using claude" → { from, to, via } */
+export function transformation(text) {
+  const flat = text.replace(/\n+/g, ' ');
+  let m = flat.match(/\bfrom ([^,.;]{3,40}?) (?:to|into) ([^,.;]{3,40})/i);
+  if (m) return { from: short(m[1], 4), to: short(m[2], 4), via: viaOf(flat) };
+  m = flat.match(/\b(?:turn|turning|convert|converting|make|making) ([^,.;]{3,40}?) into ([^,.;]{3,40})/i);
+  if (m) return { from: short(m[1], 4), to: short(m[2], 4), via: viaOf(flat) };
+  const v = flat.match(SHIFT_VERB);
+  if (!v) return null;
+  const after = flat.slice(v.index + v[0].length).replace(/^\s+(the|my|our|this|that|all|of|out)\s+/i, ' ').trim();
+  const obj = after.split(/[-—,.;:!?]| using | with | via | in | so | because | to make | and /i)[0].trim();
+  if (!obj || obj.split(/\s+/).length > 6) return null;
+  const outcome = flat.match(/\b(full overhaul|complete overhaul|from scratch|v2|version 2|brand new|cleaner|simpler|faster|better|modern|minimal|organised|organized|tidy|clean|spotless)\b/i);
+  const verbBase = v[0].toLowerCase().replace(/ing$/, '').replace(/(up|out)$/, '').trim();
+  const past = { update: 'updated', overhaul: 'overhauled', redesign: 'redesigned', revamp: 'revamped', refactor: 'refactored', rebuild: 'rebuilt', redo: 'redone', improve: 'improved', improv: 'improved', upgrade: 'upgraded', upgrad: 'upgraded', rework: 'reworked', change: 'changed', chang: 'changed', fix: 'fixed', clean: 'clean', tidy: 'tidy', mov: 'moved', move: 'moved', switch: 'switched', turn: 'turned' }[verbBase] || 'new';
+  return { from: short(obj, 4), to: outcome ? cap(outcome[0]) : cap(past), via: viaOf(flat) };
+}
+function viaOf(t) {
+  const m = t.match(/\b(?:using|with the help of|via|powered by|in) ([A-Za-z][\w.+-]*(?: [A-Z][\w.+-]*)?)/);
+  if (!m || STOP.has(m[1].toLowerCase())) return '';
+  return cap(m[1]);
+}
+
+/** Moments in time mentioned in the text, in order. */
+export function timeline(text, todos = []) {
+  const out = [];
+  const clauses = text.replace(/\n+/g, ' ').split(/[.;!?]|,\s*(?:so that|so|then|and then|but)\s+|\s+so that\s+|\s+and then\s+|\s+then\s+/i).map((c) => c && c.trim()).filter(Boolean);
+  for (const c of clauses) {
+    if (/\b(last|yesterday|ago|woke|was|were|did|had|went|slept)\b/i.test(c)) continue; // past, not a plan
+    const { due, matches } = parseDue(c);
+    if (!due || !matches.length) continue;
+    let label = stripDates(c).replace(INTENT, '').replace(/^(so|and|but|then|also)\s+/i, '').replace(/^(i|we)\s+(have|get|will have|can)\s+(more\s+)?(time\s+)?(to\s+)?/i, '').replace(INTENT, '').replace(/^(more|some|extra|enough)\s+time\s+(to\s+)?/i, '');
+    label = short(label, 5);
+    if (label.length < 3) continue;
+    out.push({ when: due, word: matches[0], label });
+  }
+  for (const t of todos) if (t.due && !out.find((o) => o.label.toLowerCase() === t.text.toLowerCase())) out.push({ when: t.due, word: '', label: short(t.text, 5) });
+  const seen = new Set();
+  const list = out.sort((a, b) => a.when - b.when).filter((o) => (seen.has(o.label) ? false : seen.add(o.label))).slice(0, 5);
+  // a timeline needs at least two different moments
+  return new Set(list.map((o) => new Date(o.when).toDateString() + (o.word || ''))).size >= 2 ? list : [];
+}
+
+const RELATION = /^(mum|mom|dad|mother|father|nan|nana|grandma|grandpa|brother|sister|bro|sis|wife|husband|partner|girlfriend|boyfriend|son|daughter|kids|family|boss|team|mates?|friends?|the boys|the girls|coach|doctor|dentist)$/i;
+const NOT_NAME = /(ing|tion|ness|ment|ity|ly|ed|ous|ive|able|ism)$/i;
+
+/** People mentioned: "hang out with caleb and ellis", "call mum", "met Sarah". */
+export function people(text) {
+  const names = [];
+  const add = (w) => { w = w.replace(/[^A-Za-z'-]/g, ''); if (w && !names.some((n) => n.toLowerCase() === w.toLowerCase())) names.push(cap(w.toLowerCase())); };
+  const flat = text.replace(/\n+/g, ' ');
+  const re = /\b(?:with|call|calling|text|texting|meet|meeting|met|see|seeing|visit|visiting|ask|asked|tell|told|thank|and)\s+(?:my\s+)?([A-Za-z][a-z'-]{1,14})(?:\s+(?:and|&)\s+(?:my\s+)?([A-Za-z][a-z'-]{1,14}))?(?=\s*(?:[,.!?;]|$|\s(?:and|tomorrow|today|tonight|on|at|this|next|later|soon|about|for|to|again)\b))/gi;
+  let m;
+  while ((m = re.exec(flat))) {
+    for (const w of [m[1], m[2]]) {
+      if (!w) continue;
+      const lw = w.toLowerCase();
+      const capitalised = /^[A-Z]/.test(w) && flat.indexOf(w) > 0 && !/[.!?]\s*$/.test(flat.slice(0, flat.indexOf(w)));
+      if (RELATION.test(lw) || (!STOP.has(lw) && !NOT_NAME.test(lw) && lw.length > 2 && (capitalised || /\b(with|call|text|meet|met|visit)\s+$/i.test(flat.slice(Math.max(0, m.index), flat.indexOf(w, m.index)) || '') || m[2]))) add(w);
+    }
+  }
+  return names.filter((n) => !/^(claude|google|chrome|android|pixel|iphone|apple)$/i.test(n)).slice(0, 4);
+}
+
+/** The single line most worth pulling out as a quote. */
+export function pullQuote(text) {
+  const ss = splitSentences(text.replace(/\n+/g, ' ')).filter((s) => { const n = s.split(/\s+/).length; return n >= 5 && n <= 22; });
+  if (!ss.length) return null;
+  const score = (s) => (/(what if|imagine|i realised|i realized|the point|the key|honestly|i love|i want|i feel|grateful|always|never|!)/i.test(s) ? 3 : 0) + (/\?$/.test(s) ? 2 : 0) + (s.split(/\s+/).length < 14 ? 1 : 0);
+  return [...ss].sort((a, b) => score(b) - score(a))[0];
 }

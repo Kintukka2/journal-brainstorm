@@ -1,6 +1,6 @@
 // The hero: a journal whose pages turn under your finger.
 import { esc, fmtTime, DAYS, MONTHS, clamp, animate, easeOutCubic, easeInOutCubic, haptic, fmtRelativeDue } from './util.js';
-import { render as renderVisual } from './visuals.js';
+import { render as renderVisual, CAPTIONS } from './visuals.js';
 
 const PROMPTS = [
   'What if…',
@@ -26,7 +26,8 @@ export function bodyHtml(text) {
 }
 
 export class Book {
-  constructor(root, { onMenu, onToggleTodo, onChange, getTasks }) {
+  constructor(root, { onMenu, onToggleTodo, onChange, getTasks, tapeClass }) {
+    this.tapeClass = tapeClass || (() => 't0');
     this.root = root;
     this.pagesEl = root.querySelector('#pages');
     this.onMenu = onMenu;
@@ -86,7 +87,7 @@ export class Book {
     el.dataset.index = i;
     if (p?.kind === 'entry' && p.entry.visual) {
       const fig = el.querySelector('.pg-visual');
-      try { fig.prepend(renderVisual(p.entry.visual, { seed: hashSeed(p.entry.id) })); } catch (e) { fig.remove(); }
+      try { const node = renderVisual(p.entry.visual, { seed: hashSeed(p.entry.id) }); if (node) fig.prepend(node); else fig.remove(); } catch (e) { fig.remove(); }
     }
   }
 
@@ -137,7 +138,7 @@ export class Book {
           <button class="pg-more" aria-label="Page options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></button>
         </div>
         <h2 class="pg-title">${esc(e.title || 'Untitled')}</h2>
-        ${e.tags?.length ? `<div class="pg-tags">${e.tags.map((t, k) => `<span class="washi w${(hashSeed(t) + k) % 4}">${esc(t)}</span>`).join('')}</div>` : ''}
+        ${e.tags?.length ? `<div class="pg-tags">${e.tags.map((t) => `<span class="tape ${this.tapeClass(t)}">${esc(t)}</span>`).join('')}</div>` : ''}
         <div class="pg-body">${bodyHtml(e.body)}</div>
         ${e.visual ? `<figure class="pg-visual"><figcaption>fig. ${i} — ${esc(captionFor(e.visual))}</figcaption></figure>` : ''}
         ${todo}
@@ -327,7 +328,7 @@ export class Book {
 }
 
 function captionFor(v) {
-  return { mindmap: 'idea map', bars: 'by the numbers', keywords: 'what this page keeps returning to', mood: 'how the entry moved', flow: 'the steps', timeline: 'what’s coming' }[v.type] || 'sketch';
+  return CAPTIONS[v.type] || 'sketch';
 }
 
 export function hashSeed(s) { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return (h % 2147483646) + 1; }

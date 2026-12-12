@@ -44,29 +44,32 @@
   </main>
 
   <footer class="dock" id="dock">
-    <button class="dock-input" id="btn-write">
-      <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/></svg>
-      <span>Write a thought…</span>
-    </button>
-    <button class="mic-btn" id="btn-mic" aria-label="Record a voice entry">
-      <span class="mic-ring"></span>
-      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
-    </button>
+    <div class="slip dock-slip">
+      <span class="slip-tape" aria-hidden="true"></span>
+      <button class="slip-write" id="btn-write">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/></svg>
+        <span>Write a thought…</span>
+      </button>
+      <button class="ribbon-btn speak" id="btn-mic" aria-label="Speak a voice entry">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        <span>Speak</span>
+      </button>
+    </div>
   </footer>
 
   <!-- Composer -->
   <section class="sheet composer" id="composer" aria-hidden="true">
     <div class="sheet-grip"></div>
     <div class="sheet-head">
-      <button class="text-btn" data-close>Cancel</button>
+      <button class="ink-link" data-close>Cancel</button>
       <span class="sheet-title" id="composer-date"></span>
-      <button class="text-btn strong" id="composer-next">Continue</button>
+      <button class="ribbon-btn sm" id="composer-next"><span>Continue</span></button>
     </div>
     <textarea id="composer-text" class="composer-text" placeholder="What if…" spellcheck="true"></textarea>
     <div class="composer-foot">
-      <button class="chip-btn" id="composer-dictate">
-        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-        Dictate
+      <button class="ink-link dictate" id="composer-dictate">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        <span>dictate</span>
       </button>
       <span class="count" id="composer-count"></span>
     </div>
@@ -83,12 +86,8 @@
     <p class="rec-hint" id="rec-hint">Listening. Think out loud.</p>
     <div class="rec-transcript" id="rec-transcript"></div>
     <div class="rec-actions">
-      <button class="round-btn ghost" id="rec-cancel" aria-label="Discard">
-        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-      <button class="round-btn solid" id="rec-done" aria-label="Finish">
-        <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-      </button>
+      <button class="ink-link light" id="rec-cancel">discard</button>
+      <button class="ribbon-btn light" id="rec-done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Done</span></button>
     </div>
   </section>
 
@@ -96,7 +95,7 @@
   <section class="sheet finish" id="finish" aria-hidden="true">
     <div class="sheet-grip"></div>
     <div class="sheet-head">
-      <button class="text-btn" data-close>Back</button>
+      <button class="ink-link" data-close>Back</button>
       <span class="sheet-title">Finishing touches</span>
       <span class="spacer"></span>
     </div>
@@ -105,26 +104,31 @@
         <span class="shimmer">Polishing your words…</span>
       </div>
       <input class="finish-title" id="finish-title" placeholder="Untitled" maxlength="90" />
-      <textarea class="finish-body" id="finish-body" rows="6"></textarea>
+      <textarea class="finish-body" id="finish-body" rows="3"></textarea>
 
       <div class="field">
-        <div class="field-label">Tags</div>
-        <div class="tag-picker" id="tag-picker"></div>
+        <div class="field-label">Tape it</div>
+        <div class="tape-row" id="tag-picker"></div>
+        <div class="tape-maker" id="tape-maker" hidden>
+          <input id="tape-name" placeholder="name the tape" maxlength="24" enterkeyhint="done" autocomplete="off" />
+          <div class="swatches" id="tape-swatches" role="radiogroup" aria-label="Tape style"></div>
+          <div class="maker-actions"><button class="ink-link" id="tape-cancel">cancel</button><button class="ribbon-btn sm" id="tape-add"><span>Add tape</span></button></div>
+        </div>
       </div>
 
       <div class="field" id="todo-field" hidden>
-        <div class="field-label">Plans spotted <span class="muted">· saved to Tasks</span></div>
+        <div class="field-label">Plans spotted <span class="muted">saved to tasks</span></div>
         <div class="todo-picker" id="todo-picker"></div>
       </div>
 
       <div class="field">
-        <div class="field-label">Add a sketch to the page?</div>
+        <div class="field-label">A sketch for the page? <span class="muted">chosen from what you wrote</span></div>
         <div class="visual-picker" id="visual-picker"></div>
       </div>
     </div>
     <div class="finish-foot">
-      <button class="primary-btn" id="finish-bind">
-        <svg viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H12v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13Z"/><path d="M12 4h6.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H12"/></svg>
+      <button class="ribbon-btn wide" id="finish-bind">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H12v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13Z"/><path d="M12 4h6.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H12"/></svg>
         <span id="finish-bind-label">Bind into journal</span>
       </button>
     </div>
@@ -136,21 +140,20 @@
       <button class="icon-btn" data-close aria-label="Close">
         <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
-      <div class="seg" id="ledger-tabs" role="tablist">
-        <button class="seg-btn active" data-tab="search">Search</button>
-        <button class="seg-btn" data-tab="calendar">Calendar</button>
-        <button class="seg-btn" data-tab="tasks">Tasks</button>
-        <span class="seg-ink"></span>
+      <div class="tabs" id="ledger-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="search" role="tab">search</button>
+        <button class="tab-btn" data-tab="calendar" role="tab">calendar</button>
+        <button class="tab-btn" data-tab="tasks" role="tab">tasks</button>
       </div>
       <span class="spacer-36"></span>
     </div>
     <div class="panel-body">
       <div class="tab" data-tab="search">
-        <label class="search">
+        <label class="slip search">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          <input id="search-input" placeholder="Search words or #tags" autocomplete="off" />
+          <input id="search-input" placeholder="Search your pages" autocomplete="off" />
         </label>
-        <div class="tag-cloud" id="tag-cloud"></div>
+        <div class="tape-row cloud" id="tag-cloud"></div>
         <div class="results" id="search-results"></div>
       </div>
       <div class="tab" data-tab="calendar" hidden>
@@ -164,7 +167,7 @@
         <div class="results" id="cal-results"></div>
       </div>
       <div class="tab" data-tab="tasks" hidden>
-        <form class="task-add" id="task-add">
+        <form class="slip task-add" id="task-add">
           <input id="task-input" placeholder="Add a task… try “call mum friday”" autocomplete="off" />
           <button class="icon-btn sm" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         </form>

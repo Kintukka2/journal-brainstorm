@@ -15,6 +15,8 @@ async function client(apiKey) {
   return clientPromise;
 }
 
+const DOODLES = ['bulb', 'dumbbell', 'heart', 'pulse', 'laptop', 'phone', 'gear', 'broom', 'sparkle', 'people', 'house', 'moon', 'sun', 'cup', 'plane', 'book', 'coins', 'bowl', 'note', 'mountain', 'rocket', 'calendar', 'pencil', 'refresh', 'bubble', 'target', 'leaf', 'stars'];
+
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -38,17 +40,19 @@ const SCHEMA = {
     visual: {
       type: 'object',
       additionalProperties: false,
-      required: ['type', 'title', 'items'],
+      required: ['type', 'title', 'caption', 'icons', 'items'],
       properties: {
-        type: { type: 'string', enum: ['none', 'mindmap', 'bars', 'flow', 'timeline'] },
+        type: { type: 'string', enum: ['none', 'scene', 'quote', 'web', 'shift', 'timeline', 'people', 'flow', 'bars'] },
         title: { type: 'string' },
+        caption: { type: 'string' },
+        icons: { type: 'array', items: { type: 'string', enum: DOODLES } },
         items: {
           type: 'array',
           items: {
             type: 'object',
             additionalProperties: false,
-            required: ['label', 'value'],
-            properties: { label: { type: 'string' }, value: { type: ['number', 'null'] } },
+            required: ['label', 'value', 'when'],
+            properties: { label: { type: 'string' }, value: { type: ['number', 'null'] }, when: { type: ['string', 'null'] } },
           },
         },
       },
@@ -62,7 +66,17 @@ Rewrite it into clean, readable first-person prose in the writer's own voice and
 Title: short and specific to the content.
 Tags: 1–4 lowercase single words; prefer ones from the existing-tags list when they fit.
 Todos: only concrete things the writer intends to do. Resolve relative dates against the current date given. Empty array if none.
-Visual: choose the one sketch that would genuinely help someone re-reading this page, or "none". mindmap = central idea (title) with 3–6 short branch labels (≤4 words, value null). flow = 3–6 ordered steps (≤4 words). bars = 2–6 labelled quantities that appear in the text (value numeric). timeline = 2–5 dated events in order (value null).`;
+Tags: choose ONLY from the existing-tags list (or none). Never invent tags.
+Visual: pick the one hand-drawn sketch that would make this page better to re-read, based on what the entry is about. Prefer structure the text really has:
+- web: the entry lists 3+ parts/features/options. title = the central thing (2–4 words), items = parts (≤4 words each).
+- shift: something is being changed/overhauled/moved from one state to another. items[0] = now, items[1] = next (≤4 words each), caption = the tool/person helping ("Claude") or "".
+- timeline: 2+ things happen at different times. items = events in order, label ≤5 words, when = "Today"/"Tomorrow"/"Fri"/etc.
+- people: the entry is about time with specific people. items = their names.
+- flow: ordered steps. items = steps (≤4 words).
+- bars: 2+ labelled quantities appear in the text. items with numeric value.
+- quote: one line is striking on its own. caption = that line, verbatim or lightly trimmed.
+- scene: otherwise, an illustration. icons = 1–3 doodles that depict the topic (first is the main one), caption = 3–6 word handwritten caption.
+Fill unused fields with "" or [] (and null for value/when). Never use word counts or keyword frequency.`;
 
 export async function polish({ apiKey, text, knownTags = [], now = new Date() }) {
   const anthropic = await client(apiKey);

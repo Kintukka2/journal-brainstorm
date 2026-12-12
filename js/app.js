@@ -1,7 +1,7 @@
 import { $, $$, esc, uid, fmtLong, fmtShort, fmtTime, dayKey, fmtRelativeDue, haptic, toast, debounce, DAYS, MONTHS, wait } from './util.js';
 import * as store from './store.js';
 import * as nlp from './nlp.js';
-import { Book, bodyHtml, hashSeed } from './book.js';
+import { Book, hashSeed } from './book.js';
 import { candidates, render as renderVisual, VISUAL_LABELS } from './visuals.js';
 import { Dictation, voiceSupported } from './voice.js';
 import * as tasksMod from './tasks.js';
@@ -88,6 +88,7 @@ $$('.sheet').forEach((sheet) => {
 
 // ---------------------------------------------------------------- book
 const book = new Book($('#book'), {
+  tapeClass: (t) => tapeClass(t),
   getTasks: (entryId) => S.tasks.filter((t) => t.entryId === entryId),
   onToggleTodo: (id) => toggleTask(id),
   onMenu: (entry, pt) => openMenu(entry, pt),
@@ -125,13 +126,13 @@ function updateCount() {
 ta.addEventListener('input', () => { localStorage.setItem('folio:draft', ta.value); updateCount(); });
 composer.addEventListener('closed', () => stopInlineDictation());
 $('#btn-write').addEventListener('click', () => openComposer());
-$('#composer-next').addEventListener('click', () => {
+$('#composer-next').addEventListener('click', async () => {
+  await stopInlineDictation();
   const text = ta.value.trim();
   if (!text) return;
-  stopInlineDictation();
   const src = composer.dataset.spoken ? 'voice' : 'text';
   delete composer.dataset.spoken;
-  openFinish({ text: src === 'voice' ? text : nlp.tidyTyped(text), source: src });
+  openFinish({ text: nlp.tidyTyped(text), source: src });
 });
 
 let inline = null;
@@ -141,7 +142,7 @@ $('#composer-dictate').addEventListener('click', () => {
   const base = ta.value.trim();
   const btn = $('#composer-dictate');
   btn.classList.add('live');
-  btn.lastChild.textContent = ' Listening… tap to stop';
+  btn.querySelector('span').textContent = 'listening… tap to stop';
   inline = new Dictation({
     onUpdate: (t) => { ta.value = (base ? base + ' ' : '') + t; updateCount(); ta.scrollTop = ta.scrollHeight; },
     onError: micError,
@@ -154,7 +155,7 @@ async function stopInlineDictation() {
   const d = inline; inline = null;
   const btn = $('#composer-dictate');
   btn.classList.remove('live');
-  btn.lastChild.textContent = ' Dictate';
+  btn.querySelector('span').textContent = 'dictate';
   const base = ta.value.slice(0, Math.max(0, ta.value.length - d.text.length)).trim();
   const segs = await d.stop();
   if (segs.length) ta.value = (base ? base + '\n\n' : '') + nlp.cleanTranscript(segs);
@@ -259,16 +260,31 @@ $('#rec-done').addEventListener('click', async () => {
   openFinish({ text: nlp.cleanTranscript(segs), raw, source: 'voice' });
 });
 
+// ---------------------------------------------------------------- tapes (tags)
+// Tags are washi tapes. Only tapes you have made are offered; each has its own colour & pattern.
+const TAPES = ['Peach', 'Kraft', 'Sage', 'Navy', 'Oxblood', 'Mustard', 'Blush', 'Ink'];
+const registry = () => S.settings.tags || {};
+const tapeClass = (name) => 't' + ((registry()[name] ?? (hashSeed(name) % TAPES.length)) % TAPES.length);
+const tapeNames = () => {
+  const counts = {};
+  for (const e of S.entries) for (const t of e.tags || []) counts[t] = (counts[t] || 0) + 1;
+  return Object.keys(registry()).sort((a, b) => (counts[b] || 0) - (counts[a] || 0) || a.localeCompare(b));
+};
+function saveRegistry(reg) { S.settings = store.settings.set({ tags: reg }); }
+function syncRegistry() {
+  const reg = { ...(S.settings.tags || {}) };
+  let changed = !S.settings.tags;
+  if (!S.settings.tags) { reg.idea = 0; reg.journal = 2; }
+  for (const e of S.entries) for (const t of e.tags || []) if (!(t in reg)) { reg[t] = hashSeed(t) % TAPES.length; changed = true; }
+  if (changed) saveRegistry(reg);
+}
+const tapeHtml = (t, extra = '') => `<span class="tape ${tapeClass(t)} ${extra}">${esc(t)}</span>`;
+
 // ---------------------------------------------------------------- finishing touches
 const finish = $('#finish');
-const allTags = () => {
-  const m = new Map();
-  for (const e of S.entries) for (const t of e.tags || []) m.set(t, (m.get(t) || 0) + 1);
-  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
-};
 
 function openFinish({ text, raw, source, editing }) {
-  const known = allTags();
+  const known = tapeNames();
   const d = editing
     ? {
         editingId: editing.id,
@@ -277,7 +293,6 @@ function openFinish({ text, raw, source, editing }) {
         title: editing.title,
         body: editing.body,
         tags: [...(editing.tags || [])],
-        suggested: [...new Set([...(editing.tags || []), ...nlp.suggestTags(editing.body, known)])],
         todos: [],
         visual: editing.visual || null,
         aiVisual: editing.aiVisual || null,
@@ -289,22 +304,22 @@ function openFinish({ text, raw, source, editing }) {
         title: nlp.autoTitle(text),
         body: text,
         tags: [],
-        suggested: nlp.suggestTags(text, known),
         todos: nlp.extractTodos(text).map((t) => ({ ...t, keep: true })),
         visual: null,
         aiVisual: null,
       };
-  // preselect strongest guess so a quick "Bind" still files things sensibly
-  if (!editing && d.suggested[0] && ['idea', 'journal', 'plans'].includes(d.suggested[0])) d.tags = [d.suggested[0]];
+  d.suggested = nlp.suggestTags(d.body, known).filter((t) => known.includes(t));
   S.draft = d;
   $('#finish-title').value = d.title;
   $('#finish-body').value = d.body;
   autoGrow($('#finish-body'));
   $('#finish-bind-label').textContent = editing ? 'Save page' : 'Bind into journal';
+  $('#tape-maker').hidden = true;
   paintTags();
   paintTodos();
   paintVisuals();
   openLayer(finish, 'finish');
+  requestAnimationFrame(() => autoGrow($('#finish-body')));
   if (!editing && S.settings.apiKey && S.settings.aiPolish) runPolish(d, known);
 }
 
@@ -317,8 +332,9 @@ async function runPolish(d, known) {
     if (S.draft !== d) return;
     if ($('#finish-body').value === d.body) { d.body = out.body; $('#finish-body').value = out.body; autoGrow($('#finish-body')); }
     if (!d.titleTouched) { d.title = out.title; $('#finish-title').value = out.title; }
-    d.suggested = [...new Set([...out.tags, ...d.suggested])].slice(0, 8);
-    if (!d.tagsTouched) d.tags = out.tags.slice(0, 2);
+    const fits = out.tags.filter((t) => known.includes(t));
+    d.suggested = [...new Set([...fits, ...d.suggested])];
+    if (!d.tagsTouched && fits.length) d.tags = fits.slice(0, 2);
     if (out.todos.length) d.todos = out.todos.map((t) => ({ ...t, keep: true }));
     d.aiVisual = out.visual?.type !== 'none' ? out.visual : null;
     paintTags(); paintTodos(); paintVisuals();
@@ -330,13 +346,13 @@ async function runPolish(d, known) {
   }
 }
 
-function autoGrow(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 4, window.innerHeight * 0.42) + 'px'; }
+function autoGrow(el) { el.style.height = 'auto'; el.style.height = Math.max(96, Math.min(el.scrollHeight + 4, window.innerHeight * 0.4)) + 'px'; }
 $('#finish-body').addEventListener('input', (e) => {
   autoGrow(e.target);
   S.draft.body = e.target.value;
   refreshAnalysis();
 });
-$('#finish-title').addEventListener('input', (e) => { S.draft.title = e.target.value; S.draft.titleTouched = true; });
+$('#finish-title').addEventListener('input', (e) => { S.draft.title = e.target.value; S.draft.titleTouched = true; refreshAnalysis(); });
 const refreshAnalysis = debounce(() => {
   const d = S.draft;
   if (!d) return;
@@ -347,70 +363,103 @@ const refreshAnalysis = debounce(() => {
 
 function paintTags() {
   const d = S.draft;
-  const pool = [...new Set([...d.tags, ...d.suggested, ...allTags().slice(0, 6)])].slice(0, 12);
+  const names = tapeNames();
+  const order = [...new Set([...d.tags.filter((t) => names.includes(t)), ...d.suggested, ...names])];
   const box = $('#tag-picker');
   box.innerHTML =
-    pool.map((t) => `<button class="tag-chip ${d.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`).join('') +
-    `<label class="tag-new"><span>+</span><input placeholder="new tag" maxlength="24" enterkeyhint="done" /></label>`;
-  box.querySelectorAll('.tag-chip').forEach((b) =>
+    order.map((t) => `<button class="tape ${tapeClass(t)} ${d.tags.includes(t) ? 'on' : 'off'}" data-tag="${esc(t)}" aria-pressed="${d.tags.includes(t)}">${esc(t)}</button>`).join('') +
+    `<button class="tape new" id="tape-new" aria-label="Make a new tape">+ new tape</button>`;
+  box.querySelectorAll('[data-tag]').forEach((b) =>
     b.addEventListener('click', () => {
       const t = b.dataset.tag;
       d.tagsTouched = true;
-      d.tags = d.tags.includes(t) ? d.tags.filter((x) => x !== t) : [...d.tags, t];
-      b.classList.toggle('on');
+      const on = !d.tags.includes(t);
+      d.tags = on ? [...d.tags, t] : d.tags.filter((x) => x !== t);
+      b.classList.toggle('on', on); b.classList.toggle('off', !on);
+      b.setAttribute('aria-pressed', on);
       haptic(4);
     })
   );
-  const inp = box.querySelector('input');
-  const add = () => {
-    const t = inp.value.trim().toLowerCase().replace(/^#/, '').replace(/\s+/g, '-');
-    if (!t) return;
-    d.tagsTouched = true;
-    if (!d.tags.includes(t)) d.tags.push(t);
-    if (!d.suggested.includes(t)) d.suggested.unshift(t);
-    paintTags();
-  };
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-  inp.addEventListener('blur', add);
+  $('#tape-new').addEventListener('click', () => openTapeMaker());
 }
+
+let makerStyle = 0;
+function paintSwatches(box, selected, onPick) {
+  box.innerHTML = TAPES.map((n, i) => `<button class="swatch tape t${i} ${i === selected ? 'on' : ''}" role="radio" aria-checked="${i === selected}" aria-label="${n}" data-i="${i}"></button>`).join('');
+  box.querySelectorAll('.swatch').forEach((b) => b.addEventListener('click', () => {
+    box.querySelectorAll('.swatch').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+    onPick(+b.dataset.i); haptic(4);
+  }));
+}
+function openTapeMaker() {
+  const m = $('#tape-maker');
+  m.hidden = false;
+  makerStyle = Object.keys(registry()).length % TAPES.length;
+  $('#tape-name').value = '';
+  paintSwatches($('#tape-swatches'), makerStyle, (i) => { makerStyle = i; preview(); });
+  const preview = () => { const n = $('#tape-name').value.trim(); $('#tape-add').querySelector('span').textContent = n ? `Add “${n}”` : 'Add tape'; };
+  $('#tape-name').oninput = preview;
+  preview();
+  setTimeout(() => $('#tape-name').focus(), 50);
+}
+function addTape() {
+  const name = $('#tape-name').value.trim().toLowerCase().replace(/^#/, '').replace(/\s+/g, ' ');
+  if (!name) { $('#tape-name').focus(); return; }
+  saveRegistry({ ...registry(), [name]: makerStyle });
+  const d = S.draft;
+  if (d && !d.tags.includes(name)) { d.tags.push(name); d.tagsTouched = true; }
+  $('#tape-maker').hidden = true;
+  paintTags();
+  haptic([5, 30, 5]);
+}
+$('#tape-add').addEventListener('click', addTape);
+$('#tape-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTape(); } });
+$('#tape-cancel').addEventListener('click', () => { $('#tape-maker').hidden = true; });
 
 function paintTodos() {
   const d = S.draft;
   const field = $('#todo-field');
   field.hidden = !d.todos.length;
   $('#todo-picker').innerHTML = d.todos
-    .map((t, i) => `<button class="todo-row ${t.keep ? 'on' : ''}" data-i="${i}"><span class="box"></span><span class="tt">${esc(t.text)}</span>${t.due ? `<span class="due">${esc(fmtRelativeDue(t.due))}</span>` : '<span class="due muted">no date</span>'}</button>`)
+    .map((t, i) => `<button class="todo-row ${t.keep ? 'on' : ''}" data-i="${i}" aria-pressed="${t.keep}"><span class="box"></span><span class="tt">${esc(t.text)}</span>${t.due ? `<span class="due">${esc(fmtRelativeDue(t.due))}</span>` : '<span class="due muted">no date</span>'}</button>`)
     .join('');
   $$('#todo-picker .todo-row').forEach((b) => b.addEventListener('click', () => { const t = d.todos[+b.dataset.i]; t.keep = !t.keep; b.classList.toggle('on'); haptic(4); }));
 }
 
+const sameVisual = (a, b) => a && b && a.type === b.type && !!a.ai === !!b.ai;
 function paintVisuals() {
   const d = S.draft;
-  const probe = { id: 'draft', title: $('#finish-title').value, body: d.body, todos: d.todos.filter((t) => t.keep), aiVisual: d.aiVisual };
+  const probe = { id: 'draft', title: $('#finish-title').value, body: d.body, createdAt: d.createdAt || Date.now(), todos: d.todos.filter((t) => t.keep), aiVisual: d.aiVisual };
+  const key = JSON.stringify([probe.title, probe.body, probe.todos.map((t) => t.text), !!d.aiVisual]);
+  if (key === d.visKey) return;
+  d.visKey = key;
   d.candidates = candidates(probe);
-  if (d.visual && !d.candidates.find((c) => c.type === d.visual.type && !!c.ai === !!d.visual.ai)) d.candidates.unshift(d.visual);
+  // keep the picked sketch in sync with the latest wording
+  if (d.visual) d.visual = d.candidates.find((c) => sameVisual(c, d.visual)) || d.visual;
+  if (d.visual && !d.candidates.find((c) => sameVisual(c, d.visual))) d.candidates.unshift(d.visual);
   const box = $('#visual-picker');
-  box.innerHTML = `<button class="vis-tile ${!d.visual ? 'on' : ''}" data-i="-1"><div class="vis-none">No sketch<br><small>just words</small></div><span>None</span></button>`;
+  box.innerHTML = `<button class="vis-card none ${!d.visual ? 'on' : ''}" data-i="-1" aria-pressed="${!d.visual}"><div class="vis-face"><span>just words</span></div><span class="vis-label">None</span></button>`;
   d.candidates.forEach((c, i) => {
     const b = document.createElement('button');
-    const on = d.visual && d.visual.type === c.type && !!d.visual.ai === !!c.ai;
-    b.className = 'vis-tile' + (on ? ' on' : '');
+    const on = sameVisual(d.visual, c);
+    b.className = 'vis-card' + (on ? ' on' : '');
     b.dataset.i = i;
-    const wrap = document.createElement('div');
-    wrap.className = 'vis-prev paper-mini';
-    try { wrap.appendChild(renderVisual(c, { mini: true, seed: 7 })); } catch {}
-    b.appendChild(wrap);
+    b.setAttribute('aria-pressed', on);
+    const face = document.createElement('div');
+    face.className = 'vis-face';
+    try { face.appendChild(renderVisual(c, { mini: true, seed: 7 })); } catch (e) { console.warn(e); }
+    b.appendChild(face);
     const lab = document.createElement('span');
+    lab.className = 'vis-label';
     lab.innerHTML = esc(VISUAL_LABELS[c.type]) + (c.ai ? ' <em>✦</em>' : '');
     b.appendChild(lab);
     box.appendChild(b);
   });
-  if (!d.candidates.length) box.insertAdjacentHTML('beforeend', `<p class="muted small vis-empty">Write a little more and sketches appear: steps, idea maps, numbers, moods.</p>`);
-  box.querySelectorAll('.vis-tile').forEach((b) =>
+  box.querySelectorAll('.vis-card').forEach((b) =>
     b.addEventListener('click', () => {
       const i = +b.dataset.i;
       d.visual = i < 0 ? null : d.candidates[i];
-      box.querySelectorAll('.vis-tile').forEach((x) => x.classList.toggle('on', x === b));
+      box.querySelectorAll('.vis-card').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
       haptic(4);
     })
   );
@@ -431,7 +480,7 @@ async function bind() {
     updatedAt: Date.now(),
     title: $('#finish-title').value.trim() || nlp.autoTitle(body),
     body,
-    tags: d.tags,
+    tags: d.tags.filter((t) => t in registry()),
     visual: d.visual ? { type: d.visual.type, data: d.visual.data, ai: !!d.visual.ai } : null,
     aiVisual: d.aiVisual || null,
     source: d.source || 'text',
@@ -499,13 +548,10 @@ menu.addEventListener('click', async (e) => {
 const ledger = $('#ledger');
 let ledgerTab = 'search', tagFilter = null, calMonth = new Date(), calDay = null;
 $('#btn-ledger').addEventListener('click', () => { openLayer(ledger, 'ledger'); paintLedger(); });
-$$('#ledger-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+$$('#ledger-tabs .tab-btn').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 function setTab(tab) {
   ledgerTab = tab;
-  $$('#ledger-tabs .seg-btn').forEach((b, i) => {
-    b.classList.toggle('active', b.dataset.tab === tab);
-    if (b.dataset.tab === tab) $('#ledger-tabs .seg-ink').style.transform = `translateX(${i * 100}%)`;
-  });
+  $$('#ledger-tabs .tab-btn').forEach((b) => { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
   $$('#ledger .tab').forEach((t) => (t.hidden = t.dataset.tab !== tab));
   paintLedger();
 }
@@ -530,7 +576,7 @@ function resultCard(e, q) {
     <div class="r-main">
       <div class="r-title">${esc(e.title)}</div>
       <div class="r-snip">${html}</div>
-      ${e.tags?.length ? `<div class="r-tags">${e.tags.map((t) => `<span>#${esc(t)}</span>`).join('')}</div>` : ''}
+      ${e.tags?.length ? `<div class="r-tags">${e.tags.map((t) => tapeHtml(t, 'xs')).join('')}</div>` : ''}
     </div>
     ${e.visual ? '<span class="r-vis" title="has sketch">✎</span>' : ''}
   </button>`;
@@ -547,22 +593,24 @@ function bindResults(box) {
 
 function paintSearch() {
   const raw = $('#search-input').value.trim();
-  const tags = allTags();
+  const tags = tapeNames().filter((t) => S.entries.some((e) => (e.tags || []).includes(t)));
   const counts = {};
   S.entries.forEach((e) => (e.tags || []).forEach((t) => (counts[t] = (counts[t] || 0) + 1)));
-  $('#tag-cloud').innerHTML = tags.map((t) => `<button class="tag-chip ${tagFilter === t ? 'on' : ''}" data-tag="${esc(t)}">#${esc(t)} <small>${counts[t]}</small></button>`).join('');
-  $$('#tag-cloud .tag-chip').forEach((b) => b.addEventListener('click', () => { tagFilter = tagFilter === b.dataset.tag ? null : b.dataset.tag; haptic(4); paintSearch(); }));
+  $('#tag-cloud').innerHTML = tags.map((t) => `<button class="tape ${tapeClass(t)} ${tagFilter === t ? 'on' : tagFilter ? 'off' : ''}" data-tag="${esc(t)}" aria-pressed="${tagFilter === t}">${esc(t)} <small>${counts[t]}</small></button>`).join('');
+  $$('#tag-cloud .tape').forEach((b) => b.addEventListener('click', () => { tagFilter = tagFilter === b.dataset.tag ? null : b.dataset.tag; haptic(4); paintSearch(); }));
   let q = raw;
   let tf = tagFilter;
   const hm = raw.match(/#(\S+)/);
   if (hm) { tf = hm[1].toLowerCase(); q = raw.replace(hm[0], '').trim(); }
+  const named = tapeNames().find((t) => q.toLowerCase() === t);
+  if (named && !tf) { tf = named; q = ''; }
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   const res = S.entries
     .filter((e) => (!tf || (e.tags || []).includes(tf)) && terms.every((t) => (e.title + ' ' + e.body + ' ' + (e.tags || []).join(' ')).toLowerCase().includes(t)))
     .reverse();
   const box = $('#search-results');
   box.innerHTML = res.length
-    ? `<div class="results-meta">${res.length} ${res.length === 1 ? 'page' : 'pages'}${tf ? ` tagged #${esc(tf)}` : ''}</div>` + res.map((e) => resultCard(e, terms[0])).join('')
+    ? `<div class="results-meta">${res.length} ${res.length === 1 ? 'page' : 'pages'}${tf ? ` taped “${esc(tf)}”` : ''}</div>` + res.map((e) => resultCard(e, terms[0])).join('')
     : `<div class="empty"><div class="empty-orn">❦</div>${S.entries.length ? 'Nothing matches that.' : 'No pages yet. Your ideas will gather here.'}</div>`;
   bindResults(box);
 }
@@ -685,7 +733,12 @@ function paintSettings() {
     </section>
     <section class="set-sec">
       <h3>Paper</h3>
-      <div class="seg small" id="paper-seg">${['dots', 'lines', 'plain'].map((p) => `<button class="seg-btn ${st.paper === p ? 'active' : ''}" data-paper="${p}">${p}</button>`).join('')}</div>
+      <div class="paper-row">${['dots', 'lines', 'plain'].map((p) => `<button class="paper-card p-${p} ${st.paper === p ? 'on' : ''}" data-paper="${p}" aria-pressed="${st.paper === p}"><span class="pc-face"></span><span>${p}</span></button>`).join('')}</div>
+    </section>
+    <section class="set-sec">
+      <h3>Tapes</h3>
+      <p class="muted small">Your tags. Tap a tape to change its colour, or tear it off.</p>
+      <div class="tape-admin" id="tape-admin"></div>
     </section>
     <section class="set-sec">
       <h3>Cover</h3>
@@ -696,21 +749,21 @@ function paintSettings() {
       <h3>Polish with Claude <span class="muted">· optional</span></h3>
       <p class="muted small">Folio cleans up dictation offline. Add an Anthropic API key and Claude also rewrites rambles into clean prose, titles them, picks tags, finds plans and designs a sketch for the page. The key stays on this phone.</p>
       <label class="row-input"><span>API key</span><input id="set-key" type="password" value="${esc(st.apiKey)}" placeholder="sk-ant-…" autocomplete="off" /></label>
-      <div class="row-toggle"><span>Use Claude when binding pages</span><button class="switch ${st.aiPolish ? 'on' : ''}" id="set-ai" role="switch" aria-checked="${st.aiPolish}"></button></div>
-      <button class="ghost-btn" id="set-test">Test key</button>
+      <div class="row-toggle"><span>Use Claude when binding pages</span><button class="inkbox ${st.aiPolish ? 'on' : ''}" id="set-ai" role="switch" aria-checked="${st.aiPolish}" aria-label="Use Claude"></button></div>
+      <button class="ink-btn" id="set-test">Test key</button>
     </section>
     <section class="set-sec">
       <h3>Reminders</h3>
-      <div class="row-toggle"><span>Notify me when plans are due</span><button class="switch ${st.reminders ? 'on' : ''}" id="set-rem" role="switch" aria-checked="${st.reminders}"></button></div>
+      <div class="row-toggle"><span>Notify me when plans are due</span><button class="inkbox ${st.reminders ? 'on' : ''}" id="set-rem" role="switch" aria-checked="${st.reminders}" aria-label="Reminders"></button></div>
       <p class="muted small">Fires while Folio is open or next time you open it. For alarm-exact reminders, tap the calendar icon on a task to hand it to Google Calendar.</p>
     </section>
     <section class="set-sec">
       <h3>Your pages</h3>
       <div class="btn-row">
-        ${installEvt ? '<button class="ghost-btn" id="set-install">Install app</button>' : ''}
-        <button class="ghost-btn" id="set-export">Export</button>
-        <label class="ghost-btn">Import<input type="file" id="set-import" accept="application/json" hidden /></label>
-        <button class="ghost-btn danger" id="set-erase">Erase all</button>
+        ${installEvt ? '<button class="ink-btn" id="set-install">Install app</button>' : ''}
+        <button class="ink-btn" id="set-export">Export</button>
+        <label class="ink-btn">Import<input type="file" id="set-import" accept="application/json" hidden /></label>
+        <button class="ink-btn danger" id="set-erase">Erase all</button>
       </div>
       <p class="muted small">${S.entries.length} pages · ${S.tasks.length} tasks · stored only on this device.</p>
     </section>
@@ -719,11 +772,12 @@ function paintSettings() {
   const save = (patch) => { S.settings = store.settings.set(patch); applyLook(); };
   body.querySelectorAll('[data-font]').forEach((b) => b.addEventListener('click', () => { save({ font: b.dataset.font }); body.querySelectorAll('[data-font]').forEach((x) => x.classList.toggle('on', x === b)); haptic(4); }));
   body.querySelectorAll('[data-room]').forEach((b) => b.addEventListener('click', () => { save({ theme: b.dataset.room }); body.querySelectorAll('[data-room]').forEach((x) => x.classList.toggle('on', x === b)); haptic(4); }));
-  body.querySelectorAll('[data-paper]').forEach((b) => b.addEventListener('click', () => { save({ paper: b.dataset.paper }); body.querySelectorAll('[data-paper]').forEach((x) => x.classList.toggle('active', x === b)); }));
+  body.querySelectorAll('[data-paper]').forEach((b) => b.addEventListener('click', () => { save({ paper: b.dataset.paper }); body.querySelectorAll('[data-paper]').forEach((x) => x.classList.toggle('on', x === b)); }));
+  paintTapeAdmin();
   $('#set-owner').addEventListener('change', (e) => save({ ownerName: e.target.value.trim() }));
   $('#set-volume').addEventListener('change', (e) => save({ volume: e.target.value.trim() || 'I' }));
   $('#set-key').addEventListener('change', (e) => save({ apiKey: e.target.value.trim() }));
-  $('#set-ai').addEventListener('click', (e) => { const on = !S.settings.aiPolish; save({ aiPolish: on }); e.target.classList.toggle('on', on); });
+  $('#set-ai').addEventListener('click', (e) => { const on = !S.settings.aiPolish; save({ aiPolish: on }); e.target.classList.toggle('on', on); e.target.setAttribute('aria-checked', on); });
   $('#set-test').addEventListener('click', async (e) => {
     const key = $('#set-key').value.trim();
     if (!key) return toast('Paste a key first');
@@ -739,6 +793,7 @@ function paintSettings() {
     if (!on && !S.settings.reminders) toast('Notifications are blocked for Folio');
     save({ reminders: on });
     e.target.classList.toggle('on', on);
+    e.target.setAttribute('aria-checked', on);
     if (on) tasksMod.checkDue(S.tasks, { enabled: true });
   });
   $('#set-install')?.addEventListener('click', async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; paintSettings(); });
@@ -771,6 +826,31 @@ function paintSettings() {
   });
 }
 
+let adminOpen = null;
+function paintTapeAdmin() {
+  const box = $('#tape-admin');
+  if (!box) return;
+  const names = tapeNames();
+  box.innerHTML = names.length
+    ? names.map((t) => `<div class="ta-row ${adminOpen === t ? 'open' : ''}" data-t="${esc(t)}">
+        <button class="tape ${tapeClass(t)}" data-edit>${esc(t)}</button>
+        ${adminOpen === t ? `<div class="swatches" data-sw></div><button class="ink-link danger" data-del>tear off</button>` : ''}
+      </div>`).join('')
+    : '<p class="muted small">No tapes yet. Make one while binding a page.</p>';
+  box.querySelectorAll('.ta-row').forEach((row) => {
+    const t = row.dataset.t;
+    row.querySelector('[data-edit]').addEventListener('click', () => { adminOpen = adminOpen === t ? null : t; paintTapeAdmin(); });
+    const sw = row.querySelector('[data-sw]');
+    if (sw) paintSwatches(sw, registry()[t] ?? 0, (i) => { saveRegistry({ ...registry(), [t]: i }); paintTapeAdmin(); book.refresh(); });
+    row.querySelector('[data-del]')?.addEventListener('click', async () => {
+      const reg = { ...registry() }; delete reg[t]; saveRegistry(reg);
+      for (const e of S.entries.filter((e) => (e.tags || []).includes(t))) { e.tags = e.tags.filter((x) => x !== t); await store.put('entries', e); }
+      adminOpen = null; paintTapeAdmin(); book.refresh();
+      toast(`Tore off “${t}”`);
+    });
+  });
+}
+
 // ---------------------------------------------------------------- first run
 async function seedIfEmpty() {
   if (localStorage.getItem('folio:seeded')) return;
@@ -781,13 +861,13 @@ async function seedIfEmpty() {
 
 - Tap the microphone and think out loud
 - Folio tidies the words and titles the page
-- Add tags, keep any plans it spots
+- Add tapes, keep any plans it spots
 - Pick a sketch if one helps
 - Swipe like a real book to look back
 
-The ledger (top left) finds anything by word, #tag or day, and keeps your tasks. Settings (top right) changes the typeface, room and paper. Hold any page to edit or tear it out. This one too.`;
-  const entry = { id: uid(), createdAt: now - 60000, title: 'How this book works', body, tags: ['welcome'], source: 'text' };
-  entry.visual = { type: 'flow', data: { steps: ['Speak or type', 'Folio tidies', 'Tag & sketch', 'Bound in book', 'Swipe back'] } };
+The ledger (top left) finds anything by word, tape or day, and keeps your tasks. Settings (top right) changes the typeface, room and paper. Hold any page to edit or tear it out. This one too.`;
+  const entry = { id: uid(), createdAt: now - 60000, title: 'How this book works', body, tags: ['idea'], source: 'text' };
+  entry.visual = { type: 'flow', data: { steps: ['Speak or type', 'Folio tidies', 'Tape & sketch', 'Bound in book', 'Swipe back'] } };
   await store.put('entries', entry);
 }
 
@@ -798,6 +878,7 @@ The ledger (top left) finds anything by word, #tag or day, and keeps your tasks.
   store.persist();
   await seedIfEmpty();
   await reload({ goTo: 0 });
+  syncRegistry();
   document.body.classList.add('ready');
   await book.open();
   if (S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true });
