@@ -95,8 +95,8 @@ const book = new Book($('#book'), {
   onChange: (i, p) => {
     const n = S.entries.length;
     const ind = $('#page-indicator');
-    if (p.kind === 'cover') ind.textContent = 'cover';
-    else if (p.kind === 'blank') ind.textContent = 'a fresh page';
+    if (p.kind === 'cover') ind.textContent = 'Cover';
+    else if (p.kind === 'blank') ind.textContent = 'Blank page';
     else ind.textContent = `${i} of ${n}`;
     $('#book').classList.toggle('on-cover', p.kind === 'cover');
   },
@@ -150,11 +150,11 @@ $('#composer-next').addEventListener('click', async () => {
 let inline = null;
 $('#composer-dictate').addEventListener('click', () => {
   if (inline) return stopInlineDictation();
-  if (!voiceSupported) return toast('Voice needs Chrome on Android');
+  if (!voiceSupported) return micError('unsupported');
   const base = ta.value.trim();
   const btn = $('#composer-dictate');
   btn.classList.add('live');
-  btn.querySelector('span').textContent = 'listening… tap to stop';
+  btn.querySelector('span').textContent = 'Listening… tap to stop';
   inline = new Dictation({
     onUpdate: (t) => { ta.value = (base ? base + ' ' : '') + t; updateCount(); ta.scrollTop = ta.scrollHeight; },
     onError: micError,
@@ -167,7 +167,7 @@ async function stopInlineDictation() {
   const d = inline; inline = null;
   const btn = $('#composer-dictate');
   btn.classList.remove('live');
-  btn.querySelector('span').textContent = 'dictate';
+  btn.querySelector('span').textContent = 'Dictate';
   const base = ta.value.slice(0, Math.max(0, ta.value.length - d.text.length)).trim();
   const segs = await d.stop();
   if (segs.length) ta.value = (base ? base + '\n\n' : '') + nlp.cleanTranscript(segs);
@@ -176,9 +176,9 @@ async function stopInlineDictation() {
 }
 
 function micError(kind) {
-  if (kind === 'denied') toast('Microphone is blocked. Allow it in Chrome site settings.');
-  else if (kind === 'network') toast('Voice needs a connection for this one.');
-  else if (kind === 'unsupported') toast('Voice is not supported in this browser');
+  if (kind === 'denied') toast('Folio can’t use the microphone. Allow it in Chrome’s site settings, then try again.');
+  else if (kind === 'network') toast('Voice needs an internet connection. Type instead, or try again once you’re online.');
+  else if (kind === 'unsupported') toast('Voice isn’t available in this browser. Open Folio in Chrome to speak, or type instead.');
 }
 
 // ---------------------------------------------------------------- recorder
@@ -187,7 +187,7 @@ let dict = null, recTimer = null, recStart = 0, level = 0, waveRAF = null;
 $('#btn-mic').addEventListener('click', startRecording);
 
 function startRecording() {
-  if (!voiceSupported) { toast('Voice is not available here, so type instead'); return openComposer(); }
+  if (!voiceSupported) { micError('unsupported'); return openComposer(); }
   haptic(10);
   $('#rec-transcript').innerHTML = '';
   $('#rec-hint').textContent = 'Listening. Think out loud.';
@@ -208,7 +208,7 @@ function startRecording() {
       const box = $('#rec-transcript');
       box.innerHTML = full + tail;
       box.scrollTop = box.scrollHeight;
-      $('#rec-hint').textContent = 'Keep going, or tap ✓ when done.';
+      $('#rec-hint').textContent = 'Keep going, or tap Done when you’re finished.';
     },
     onLevel: (v) => { level = Math.min(1.4, level + v * 0.5); },
     onError: (k) => { micError(k); if (k === 'denied') cancelRecording(); },
@@ -267,7 +267,7 @@ $('#rec-done').addEventListener('click', async () => {
   endRecUI();
   closeLayer(rec);
   const raw = segs.join(' ').trim();
-  if (!raw) return toast('Didn’t catch anything. Try again?');
+  if (!raw) return toast('No words came through. Try again a little closer to the phone.');
   await wait(120);
   openFinish({ text: nlp.cleanTranscript(segs), raw, source: 'voice' });
 });
@@ -325,7 +325,7 @@ function openFinish({ text, raw, source, editing }) {
   $('#finish-title').value = d.title;
   $('#finish-body').value = d.body;
   autoGrow($('#finish-body'));
-  $('#finish-bind-label').textContent = editing ? 'Save page' : 'Bind into journal';
+  $('#finish-bind-label').textContent = editing ? 'Save changes' : 'Bind into book';
   $('#tape-maker').hidden = true;
   paintTags();
   paintTodos();
@@ -352,7 +352,7 @@ async function runPolish(d, known) {
     paintTags(); paintTodos(); paintVisuals();
   } catch (err) {
     console.warn(err);
-    if (S.draft === d) toast('Claude was unreachable. Kept the offline cleanup.');
+    if (S.draft === d) toast('Couldn’t reach Claude, so Folio tidied this page offline.');
   } finally {
     banner.hidden = true;
   }
@@ -380,7 +380,7 @@ function paintTags() {
   const box = $('#tag-picker');
   box.innerHTML =
     order.map((t) => `<button class="tape ${tapeClass(t)} ${d.tags.includes(t) ? 'on' : 'off'}" data-tag="${esc(t)}" aria-pressed="${d.tags.includes(t)}">${esc(t)}</button>`).join('') +
-    `<button class="tape new" id="tape-new" aria-label="Make a new tape">+ new tape</button>`;
+    `<button class="tape new" id="tape-new">+ New tape</button>`;
   box.querySelectorAll('[data-tag]').forEach((b) =>
     b.addEventListener('click', () => {
       const t = b.dataset.tag;
@@ -482,7 +482,7 @@ async function bind() {
   const d = S.draft;
   if (!d) return;
   const body = $('#finish-body').value.trim();
-  if (!body) return toast('The page is empty');
+  if (!body) return toast('Add a few words before binding the page.');
   const id = d.editingId || uid();
   const prev = S.entries.find((e) => e.id === id);
   const entry = {
@@ -538,11 +538,11 @@ menu.addEventListener('click', async (e) => {
   closeLayer(menu);
   await wait(60);
   if (act === 'edit') openFinish({ editing: entry });
-  if (act === 'copy') { await navigator.clipboard?.writeText(`${entry.title}\n\n${entry.body}`); toast('Copied'); }
+  if (act === 'copy') { await navigator.clipboard?.writeText(`${entry.title}\n\n${entry.body}`); toast('Page text copied'); }
   if (act === 'share') {
     const text = `${entry.title}\n${fmtLong(entry.createdAt)}\n\n${entry.body}`;
     if (navigator.share) navigator.share({ title: entry.title, text }).catch(() => {});
-    else { await navigator.clipboard?.writeText(text); toast('Copied to share'); }
+    else { await navigator.clipboard?.writeText(text); toast('Sharing isn’t available here, so the page text was copied instead.'); }
   }
   if (act === 'delete') {
     const tasks = S.tasks.filter((t) => t.entryId === entry.id);
@@ -624,7 +624,7 @@ function paintSearch() {
   const box = $('#search-results');
   box.innerHTML = res.length
     ? `<div class="results-meta">${res.length} ${res.length === 1 ? 'page' : 'pages'}${tf ? ` taped “${esc(tf)}”` : ''}</div>` + res.map((e) => resultCard(e, terms[0])).join('')
-    : `<div class="empty"><div class="empty-orn">❦</div>${S.entries.length ? 'Nothing matches that.' : 'No pages yet. Your ideas will gather here.'}</div>`;
+    : `<div class="empty"><div class="empty-orn">❦</div>${S.entries.length ? `Nothing matches “${esc(raw || tagFilter || '')}”. Try fewer words or another tape.` : 'No pages yet. Close the ledger and tap the card or Speak to write your first.'}</div>`;
   bindResults(box);
 }
 $('#search-input').addEventListener('input', debounce(paintSearch, 120));
@@ -687,7 +687,7 @@ function paintTasks() {
           })
           .join('')}</div>`)
         .join('')
-    : `<div class="empty"><div class="empty-orn">☐</div>No plans yet.<br><small>Say things like “I need to call the bank on Friday” and they’ll land here.</small></div>`;
+    : `<div class="empty"><div class="empty-orn">☐</div>No tasks yet.<br><small>Add one above, or say something like “I need to call the bank on Friday” in a page and Folio will spot it.</small></div>`;
   box.querySelectorAll('.task').forEach((row) => {
     const id = row.dataset.id;
     row.querySelector('.t-check').addEventListener('click', () => toggleTask(id));
@@ -696,7 +696,7 @@ function paintTasks() {
       await store.del('tasks', id);
       S.tasks = await store.all('tasks');
       paintTasks(); book.refresh();
-      toast('Task removed', { label: 'Undo', run: async () => { await store.put('tasks', t); S.tasks = await store.all('tasks'); paintTasks(); book.refresh(); } });
+      toast('Task deleted', { label: 'Undo', run: async () => { await store.put('tasks', t); S.tasks = await store.all('tasks'); paintTasks(); book.refresh(); } });
     });
     row.querySelector('.t-src')?.addEventListener('click', async (e) => { closeLayer(ledger); await wait(280); book.go(book.indexOfEntry(e.target.dataset.src)); });
   });
@@ -741,7 +741,7 @@ function paintSettings() {
       <div class="font-grid">${Object.entries(FONTS).map(([k, f]) => `<button class="font-card ${st.font === k ? 'on' : ''}" data-font="${k}" style="font-family:${f.family.replace(/"/g, "'")}"><span class="fc-sample" style="font-size:${22 * f.scale}px">What if we…</span><span class="fc-name">${f.name}</span></button>`).join('')}</div>
     </section>
     <section class="set-sec">
-      <h3>Room</h3>
+      <h3>Room colours</h3>
       <div class="theme-row">${Object.entries(THEMES).map(([k, t]) => `<button class="theme-card ${st.theme === k ? 'on' : ''}" data-room="${k}"><span class="sw">${t.sw.map((c) => `<i style="background:${c}"></i>`).join('')}</span><span>${t.name}</span></button>`).join('')}</div>
     </section>
     <section class="set-sec">
@@ -750,7 +750,7 @@ function paintSettings() {
     </section>
     <section class="set-sec">
       <h3>Tapes</h3>
-      <p class="muted small">Your tags. Tap a tape to change its colour, or tear it off.</p>
+      <p class="muted small">Tapes are your tags. Tap one to change its colour or tear it off.</p>
       <div class="tape-admin" id="tape-admin"></div>
     </section>
     <section class="set-sec">
@@ -760,7 +760,7 @@ function paintSettings() {
     </section>
     <section class="set-sec">
       <h3>Polish with Claude <span class="muted">· optional</span></h3>
-      <p class="muted small">Folio cleans up dictation offline. Add an Anthropic API key and Claude also rewrites rambles into clean prose, titles them, picks tags, finds plans and designs a sketch for the page. The key stays on this phone.</p>
+      <p class="muted small">Folio tidies your words on its own. Add an Anthropic API key and Claude also rewrites rambles into clear prose, writes the title, picks tapes, finds plans and chooses the sketch. Your key stays on this phone.</p>
       <label class="row-input"><span>API key</span><input id="set-key" type="password" value="${esc(st.apiKey)}" placeholder="sk-ant-…" autocomplete="off" /></label>
       <div class="row-toggle"><span>Use Claude when binding pages</span><button class="inkbox ${st.aiPolish ? 'on' : ''}" id="set-ai" role="switch" aria-checked="${st.aiPolish}" aria-label="Use Claude"></button></div>
       <button class="ink-btn" id="set-test">Test key</button>
@@ -768,17 +768,17 @@ function paintSettings() {
     <section class="set-sec">
       <h3>Reminders</h3>
       <div class="row-toggle"><span>Notify me when plans are due</span><button class="inkbox ${st.reminders ? 'on' : ''}" id="set-rem" role="switch" aria-checked="${st.reminders}" aria-label="Reminders"></button></div>
-      <p class="muted small">Fires while Folio is open or next time you open it. For alarm-exact reminders, tap the calendar icon on a task to hand it to Google Calendar.</p>
+      <p class="muted small">Reminders appear while Folio is open, or the next time you open it. For one at the exact time, tap the calendar icon on a task to add it to Google Calendar.</p>
     </section>
     <section class="set-sec">
       <h3>Your pages</h3>
       <div class="btn-row">
         ${installEvt ? '<button class="ink-btn" id="set-install">Install app</button>' : ''}
-        <button class="ink-btn" id="set-export">Export</button>
-        <label class="ink-btn">Import<input type="file" id="set-import" accept="application/json" hidden /></label>
-        <button class="ink-btn danger" id="set-erase">Erase all</button>
+        <button class="ink-btn" id="set-export">Export backup</button>
+        <label class="ink-btn">Import backup<input type="file" id="set-import" accept="application/json" hidden /></label>
+        <button class="ink-btn danger" id="set-erase">Erase all pages</button>
       </div>
-      <p class="muted small">${S.entries.length} pages · ${S.tasks.length} tasks · stored only on this device.</p>
+      <p class="muted small">${S.entries.length} ${S.entries.length === 1 ? 'page' : 'pages'} · ${S.tasks.length} ${S.tasks.length === 1 ? 'task' : 'tasks'} · stored only on this phone. Export a backup now and then.</p>
     </section>
     <p class="colophon">Folio · bound by hand, ${new Date().getFullYear()}</p>`;
 
@@ -793,17 +793,17 @@ function paintSettings() {
   $('#set-ai').addEventListener('click', (e) => { const on = !S.settings.aiPolish; save({ aiPolish: on }); e.target.classList.toggle('on', on); e.target.setAttribute('aria-checked', on); });
   $('#set-test').addEventListener('click', async (e) => {
     const key = $('#set-key').value.trim();
-    if (!key) return toast('Paste a key first');
+    if (!key) return toast('Paste your API key first.');
     save({ apiKey: key });
     e.target.textContent = 'Testing…';
     try { const { testKey } = await import('./ai.js'); await testKey(key); toast('Claude is connected ✦'); }
-    catch (err) { toast('That key did not work'); console.warn(err); }
+    catch (err) { toast('Claude didn’t accept that key. Check it starts with sk-ant- and try again.'); console.warn(err); }
     e.target.textContent = 'Test key';
   });
   $('#set-rem').addEventListener('click', async (e) => {
     let on = !S.settings.reminders;
     if (on) on = await tasksMod.ensurePermission();
-    if (!on && !S.settings.reminders) toast('Notifications are blocked for Folio');
+    if (!on && !S.settings.reminders) toast('Notifications are blocked. Allow them in Chrome’s site settings to get reminders.');
     save({ reminders: on });
     e.target.classList.toggle('on', on);
     e.target.setAttribute('aria-checked', on);
@@ -826,15 +826,15 @@ function paintSettings() {
       for (const en of data.entries || []) await store.put('entries', en);
       for (const t of data.tasks || []) await store.put('tasks', t);
       await reload();
-      toast(`Imported ${(data.entries || []).length} pages`);
+      toast(`Imported ${(data.entries || []).length} ${(data.entries || []).length === 1 ? 'page' : 'pages'} and ${(data.tasks || []).length} tasks`);
       paintSettings();
-    } catch { toast('That file is not a Folio export'); }
+    } catch { toast('That file isn’t a Folio backup. Choose a .json file made with Export backup.'); }
   });
   $('#set-erase').addEventListener('click', async (e) => {
-    if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to erase'; setTimeout(() => { if (e.target.isConnected) { e.target.dataset.armed = ''; e.target.textContent = 'Erase all'; } }, 3000); return; }
+    if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again: this can’t be undone'; setTimeout(() => { if (e.target.isConnected) { e.target.dataset.armed = ''; e.target.textContent = 'Erase all pages'; } }, 3000); return; }
     await store.clear('entries'); await store.clear('tasks');
     await reload({ goTo: 0 });
-    toast('Every page erased');
+    toast('All pages and tasks erased');
     paintSettings();
   });
 }
@@ -847,9 +847,9 @@ function paintTapeAdmin() {
   box.innerHTML = names.length
     ? names.map((t) => `<div class="ta-row ${adminOpen === t ? 'open' : ''}" data-t="${esc(t)}">
         <button class="tape ${tapeClass(t)}" data-edit>${esc(t)}</button>
-        ${adminOpen === t ? `<div class="swatches" data-sw></div><button class="ink-link danger" data-del>tear off</button>` : ''}
+        ${adminOpen === t ? `<div class="swatches" data-sw></div><button class="ink-link danger" data-del>Tear off every page</button>` : ''}
       </div>`).join('')
-    : '<p class="muted small">No tapes yet. Make one while binding a page.</p>';
+    : '<p class="muted small">No tapes yet. Tap “+ New tape” when you bind a page.</p>';
   box.querySelectorAll('.ta-row').forEach((row) => {
     const t = row.dataset.t;
     row.querySelector('[data-edit]').addEventListener('click', () => { adminOpen = adminOpen === t ? null : t; paintTapeAdmin(); });
@@ -857,9 +857,10 @@ function paintTapeAdmin() {
     if (sw) paintSwatches(sw, registry()[t] ?? 0, (i) => { saveRegistry({ ...registry(), [t]: i }); paintTapeAdmin(); book.refresh(); });
     row.querySelector('[data-del]')?.addEventListener('click', async () => {
       const reg = { ...registry() }; delete reg[t]; saveRegistry(reg);
+      const n = S.entries.filter((e) => (e.tags || []).includes(t)).length;
       for (const e of S.entries.filter((e) => (e.tags || []).includes(t))) { e.tags = e.tags.filter((x) => x !== t); await store.put('entries', e); }
       adminOpen = null; paintTapeAdmin(); book.refresh();
-      toast(`Tore off “${t}”`);
+      toast(`Tore “${t}” off ${n} ${n === 1 ? 'page' : 'pages'}`);
     });
   });
 }
@@ -870,17 +871,17 @@ async function seedIfEmpty() {
   localStorage.setItem('folio:seeded', '1');
   if ((await store.all('entries')).length) return;
   const now = Date.now();
-  const body = `This is your book. Every thought you add becomes a page, dated and bound in order.
+  const body = `This is your book. Every thought you add becomes a dated page.
 
-- Tap the microphone and think out loud
-- Folio tidies the words and titles the page
-- Add tapes, keep any plans it spots
+- Tap Speak and think out loud, or tap the card to write
+- Folio tidies your words and titles the page
+- Add tapes, and keep any plans it spots as tasks
 - Pick a sketch if one helps
-- Swipe like a real book to look back
+- Swipe to turn pages, like a real book
 
-The ledger (top left) finds anything by word, tape or day, and keeps your tasks. Settings (top right) changes the typeface, room and paper. Hold any page to edit or tear it out. This one too.`;
+The ledger (top left) finds pages by word, tape or day, and keeps your tasks. Settings (top right) changes the typeface, colours and paper. Hold a page or tap ⋯ to edit it or tear it out. This one too.`;
   const entry = { id: uid(), createdAt: now - 60000, title: 'How this book works', body, tags: ['idea'], source: 'text' };
-  entry.visual = { type: 'flow', data: { steps: ['Speak or type', 'Folio tidies', 'Tape & sketch', 'Bound in book', 'Swipe back'] } };
+  entry.visual = { type: 'flow', data: { steps: ['Speak or write', 'Folio tidies', 'Tape & sketch', 'Bind the page', 'Swipe back'] } };
   await store.put('entries', entry);
 }
 

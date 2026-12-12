@@ -1,7 +1,7 @@
 {
   "name": "Folio: a book of ideas",
   "short_name": "Folio",
-  "description": "Speak or type a thought. It binds itself into a book.",
+  "description": "A pocket book for ideas and daily notes. Speak or write a thought and it becomes a dated page.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -14,7 +14,7 @@
     { "src": "icons/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Speak a thought", "short_name": "Speak", "url": "./?do=voice", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Speak a page", "short_name": "Speak", "url": "./?do=voice", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Write a page", "short_name": "Write", "url": "./?do=write", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Tasks", "short_name": "Tasks", "url": "./?do=tasks", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]

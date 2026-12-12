@@ -26,8 +26,8 @@ export async function checkDue(tasks, { enabled }) {
     if (t.done || !t.due || t.notified || t.due > now + 60e3) continue;
     const opts = { body: t.text, tag: 'folio-' + t.id, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { taskId: t.id } };
     try {
-      if (reg) await reg.showNotification('Folio · due now', opts);
-      else new Notification('Folio · due now', opts);
+      if (reg) await reg.showNotification('Due now', opts);
+      else new Notification('Due now', opts);
     } catch {}
     t.notified = true;
     await store.put('tasks', t);

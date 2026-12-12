@@ -6,7 +6,7 @@
   <title>Folio</title>
   <meta name="claude:search" content="A pocket journal app shaped like a leather-bound book with dotted paper pages that turn under your finger. You type or speak a thought, tag it, add a hand-drawn sketch, and it is bound in as a dated page. Includes search, a calendar ledger and tasks. Resembles a bullet journal or notebook app." />
   <meta name="theme-color" content="#1D1617" />
-  <meta name="description" content="A pocket journal for ideas. Speak or type; it binds itself into a book." />
+  <meta name="description" content="A pocket book for ideas and daily notes. Speak or write a thought and it becomes a dated page." />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
@@ -22,7 +22,7 @@
   </div>
 
   <header class="topbar">
-    <button class="icon-btn" id="btn-ledger" aria-label="Open ledger">
+    <button class="icon-btn" id="btn-ledger" aria-label="Open the ledger: search, calendar and tasks">
       <svg viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13Z"/><path d="M13 4h5.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H13V4Z"/><path d="M7 8h1.5M7 11h1.5M16 8h1M16 11h1"/></svg>
     </button>
     <div class="wordmark">
@@ -44,16 +44,16 @@
   </main>
 
   <footer class="dock" id="dock">
-    <button class="index-card" id="btn-write" aria-label="Write a thought">
+    <button class="index-card" id="btn-write" aria-label="Write a page">
       <span class="ic-head"><span id="ic-no">No. 01</span><span id="ic-date"></span></span>
       <span class="ic-line"><span class="ic-prompt" id="ic-prompt">What if…</span><span class="ic-caret" aria-hidden="true"></span></span>
       <span class="ic-hole" aria-hidden="true"></span>
     </button>
-    <button class="brass-plate" id="btn-mic" aria-label="Speak a voice entry">
+    <button class="brass-plate" id="btn-mic" aria-label="Speak a page">
       <span class="bp-screw" aria-hidden="true"></span><span class="bp-screw r" aria-hidden="true"></span>
       <span class="bp-label">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
-        <span>speak</span>
+        <span>Speak</span>
       </span>
     </button>
   </footer>
@@ -70,7 +70,7 @@
     <div class="composer-foot">
       <button class="ink-link dictate" id="composer-dictate">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-        <span>dictate</span>
+        <span>Dictate</span>
       </button>
       <span class="count" id="composer-count"></span>
     </div>
@@ -87,7 +87,7 @@
     <p class="rec-hint" id="rec-hint">Listening. Think out loud.</p>
     <div class="rec-transcript" id="rec-transcript"></div>
     <div class="rec-actions">
-      <button class="ink-link light" id="rec-cancel">discard</button>
+      <button class="ink-link light" id="rec-cancel">Discard</button>
       <button class="ribbon-btn light" id="rec-done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Done</span></button>
     </div>
   </section>
@@ -102,35 +102,35 @@
     </div>
     <div class="finish-scroll">
       <div class="polish-banner" id="polish-banner" hidden>
-        <span class="shimmer">Polishing your words…</span>
+        <span class="shimmer">Claude is tidying your words…</span>
       </div>
       <input class="finish-title" id="finish-title" placeholder="Untitled" maxlength="90" />
       <textarea class="finish-body" id="finish-body" rows="3"></textarea>
 
       <div class="field">
-        <div class="field-label">Tape it</div>
+        <div class="field-label">Tapes</div>
         <div class="tape-row" id="tag-picker"></div>
         <div class="tape-maker" id="tape-maker" hidden>
-          <input id="tape-name" placeholder="name the tape" maxlength="24" enterkeyhint="done" autocomplete="off" />
+          <input id="tape-name" placeholder="Name this tape" maxlength="24" enterkeyhint="done" autocomplete="off" />
           <div class="swatches" id="tape-swatches" role="radiogroup" aria-label="Tape style"></div>
-          <div class="maker-actions"><button class="ink-link" id="tape-cancel">cancel</button><button class="ribbon-btn sm" id="tape-add"><span>Add tape</span></button></div>
+          <div class="maker-actions"><button class="ink-link" id="tape-cancel">Cancel</button><button class="ribbon-btn sm" id="tape-add"><span>Add tape</span></button></div>
         </div>
       </div>
 
       <div class="field" id="todo-field" hidden>
-        <div class="field-label">Plans spotted <span class="muted">saved to tasks</span></div>
+        <div class="field-label">Plans spotted <span class="muted">ticked ones go to Tasks</span></div>
         <div class="todo-picker" id="todo-picker"></div>
       </div>
 
       <div class="field">
-        <div class="field-label">A sketch for the page? <span class="muted">chosen from what you wrote</span></div>
+        <div class="field-label">Add a sketch? <span class="muted">suggested from what you wrote</span></div>
         <div class="visual-picker" id="visual-picker"></div>
       </div>
     </div>
     <div class="finish-foot">
       <button class="ribbon-btn wide" id="finish-bind">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H12v16H5.5c-.8 0-1.5-.7-1.5-1.5v-13Z"/><path d="M12 4h6.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H12"/></svg>
-        <span id="finish-bind-label">Bind into journal</span>
+        <span id="finish-bind-label">Bind into book</span>
       </button>
     </div>
   </section>
@@ -142,9 +142,9 @@
         <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
       <div class="tabs" id="ledger-tabs" role="tablist">
-        <button class="tab-btn active" data-tab="search" role="tab">search</button>
-        <button class="tab-btn" data-tab="calendar" role="tab">calendar</button>
-        <button class="tab-btn" data-tab="tasks" role="tab">tasks</button>
+        <button class="tab-btn active" data-tab="search" role="tab">Search</button>
+        <button class="tab-btn" data-tab="calendar" role="tab">Calendar</button>
+        <button class="tab-btn" data-tab="tasks" role="tab">Tasks</button>
       </div>
       <span class="spacer-36"></span>
     </div>
@@ -152,7 +152,7 @@
       <div class="tab" data-tab="search">
         <label class="slip search">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          <input id="search-input" placeholder="Search your pages" autocomplete="off" />
+          <input id="search-input" placeholder="Search words or tapes" autocomplete="off" />
         </label>
         <div class="tape-row cloud" id="tag-cloud"></div>
         <div class="results" id="search-results"></div>
@@ -169,8 +169,8 @@
       </div>
       <div class="tab" data-tab="tasks" hidden>
         <form class="slip task-add" id="task-add">
-          <input id="task-input" placeholder="Add a task… try “call mum friday”" autocomplete="off" />
-          <button class="icon-btn sm" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          <input id="task-input" placeholder="Add a task, like “call mum Friday 6pm”" autocomplete="off" />
+          <button class="icon-btn sm" aria-label="Add task"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         </form>
         <div id="task-list"></div>
       </div>
