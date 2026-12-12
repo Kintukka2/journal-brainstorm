@@ -1,1 +1,1 @@
-# journsl-brainstorm
+# journal-brainstorm
