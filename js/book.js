@@ -127,7 +127,7 @@ export class Book {
       const d = new Date();
       const prompt = PROMPTS[d.getDate() % PROMPTS.length];
       return `<article class="paper blank">
-        <div class="pg-head"><span class="ribbon"><b>${d.getDate()}</b> ${DAYS[d.getDay()]}</span><span class="pg-time">${MONTHS[d.getMonth()]}</span></div>
+        <div class="pg-head"><span class="ribbon"><b>${d.getDate()}</b> ${DAYS[d.getDay()]}</span><span class="pg-when"><span class="pw-month">${MONTHS[d.getMonth()]} ${d.getFullYear()}</span><span class="pw-time">today</span></span></div>
         <div class="blank-body">
           <div class="blank-prompt">${esc(prompt)}</div>
           <div class="blank-hint">${this.entries.length ? 'Swipe right for earlier pages' : 'Your first page is waiting. Tap Add entry below.'}</div>
@@ -147,7 +147,10 @@ export class Book {
       <div class="pg-scroll">
         <div class="pg-head">
           <span class="ribbon"><b>${d.getDate()}</b> ${DAYS[d.getDay()]}</span>
-          <span class="pg-time">${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()} · ${fmtTime(d)}${e.source === 'voice' ? ' · <i>spoken</i>' : ''}</span>
+          <span class="pg-when">
+            <span class="pw-month">${MONTHS[d.getMonth()]} ${d.getFullYear()}</span>
+            <span class="pw-time">${clockTime(d)}${e.source === 'voice' ? `<span class="pw-spoken" title="Spoken"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>spoken</span>` : ''}</span>
+          </span>
           <button class="pg-more" aria-label="Page options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></button>
         </div>
         <h2 class="pg-title">${esc(e.title || 'Untitled')}</h2>
@@ -357,10 +360,46 @@ export class Book {
 
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => {
-      if (document.body.dataset.overlay) return;
-      if (e.key === 'ArrowRight') this.turn(1);
-      if (e.key === 'ArrowLeft') this.turn(-1);
+      if (document.body.dataset.overlay || e.target.closest?.('input, textarea')) return;
+      const k = e.key;
+      if (k === 'ArrowRight' || k === 'PageDown') { e.preventDefault(); this.turn(1); }
+      else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); this.turn(-1); }
+      else if (k === 'Home') { e.preventDefault(); this.go(this.entries.length ? 1 : 0); }
+      else if (k === 'End') { e.preventDefault(); this.go(this.entries.length ? this.last - 1 : this.last); }
     });
+
+    // Mouse wheel / trackpad: scroll the page's own content first; at its top or bottom a
+    // deliberate further scroll turns the page. Sideways trackpad swipes always turn.
+    let acc = 0, idle = 0, lockUntil = 0, scrolledAt = 0, gestureTurned = false;
+    el.addEventListener('wheel', (e) => {
+      if (document.body.dataset.overlay || e.ctrlKey) return; // ctrl+wheel is zoom
+      const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+      const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      const d = (sideways ? e.deltaX : e.deltaY) * unit;
+      const now = performance.now();
+      // a gesture is a stream of wheel events; it ends after a short pause
+      clearTimeout(idle);
+      idle = setTimeout(() => { acc = 0; gestureTurned = false; }, 180);
+      if (!sideways) {
+        const sc = this.base.querySelector('.pg-scroll');
+        const canScroll = sc && (d > 0 ? sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1 : sc.scrollTop > 0);
+        if (canScroll && !gestureTurned) { scrolledAt = now; acc = 0; return; } // let the page scroll natively
+      }
+      e.preventDefault();
+      if (now - scrolledAt < 260) return; // momentum from scrolling the page doesn't spill into a turn
+      if (Math.abs(d) >= 50 && !sideways) {
+        // a mouse-wheel click: one page per click
+        if (now < lockUntil) return;
+        lockUntil = now + 240;
+        gestureTurned = true;
+        this.turn(d > 0 ? 1 : -1);
+        return;
+      }
+      // trackpad: one page per continuous swipe
+      if (gestureTurned) return;
+      acc += d;
+      if (Math.abs(acc) >= 60) { gestureTurned = true; this.turn(acc > 0 ? 1 : -1); acc = 0; }
+    }, { passive: false });
   }
 
   _tap(e, st) {
@@ -398,6 +437,12 @@ export class Book {
     const paper = this.base.querySelector('.paper');
     if (paper) { paper.classList.remove('ink-in'); void paper.offsetWidth; paper.classList.add('ink-in'); setTimeout(() => paper.classList.remove('ink-in'), 1400); }
   }
+}
+
+/** "1:17 pm" */
+function clockTime(d) {
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0');
+  return `${h % 12 || 12}:${m} <span class="pw-ampm">${h < 12 ? 'am' : 'pm'}</span>`;
 }
 
 function moveChildren(from, to) {

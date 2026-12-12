@@ -203,8 +203,6 @@ body.ready .book { opacity: 1; transform: none; }
 .ribbon { position: relative; background: #1D1617; color: #f1e7da; font-family: 'Caveat', cursive; font-size: 19px; line-height: 1; padding: 6px 18px 6px 10px;
   clip-path: polygon(0 0, 100% 0, calc(100% - 9px) 50%, 100% 100%, 0 100%); transform: rotate(-1.2deg); box-shadow: 0 1px 0 rgba(0, 0, 0, .2); }
 .ribbon b { font-weight: 600; font-size: 22px; margin-right: 4px; }
-.pg-time { font-family: var(--ui); font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-soft); flex: 1; }
-.pg-time i { text-transform: none; letter-spacing: .02em; font-family: var(--display); font-size: 13px; }
 .pg-more { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-soft); margin-right: -8px; }
 .pg-more svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
 .pg-title { font-family: var(--display); font-weight: 600; font-size: 29px; line-height: 1.08; margin: 4px 0 10px; letter-spacing: -.005em; color: var(--ink); text-wrap: balance; }
@@ -794,3 +792,11 @@ textarea:focus-visible, input:focus-visible { outline: none; }
 .pg-drawing svg { width: 100%; height: auto; max-height: 380px; }
 .composer-foot { gap: 6px; }
 .composer-foot .count { margin-left: auto; }
+
+/* page date line: the month in the book's serif, the time typed like a library stamp */
+.pg-when { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; line-height: 1; padding-left: 2px; }
+.pw-month { font-family: var(--display); font-style: italic; font-size: 17px; color: var(--ink-soft); letter-spacing: .01em; white-space: nowrap; }
+.pw-time { display: inline-flex; align-items: center; gap: 8px; font-family: 'Special Elite', 'Courier New', monospace; font-size: 12.5px; letter-spacing: .06em; color: color-mix(in srgb, var(--accent) 85%, var(--ink)); white-space: nowrap; }
+.pw-ampm { font-size: 10.5px; letter-spacing: .1em; margin-left: 1px; }
+.pw-spoken { display: inline-flex; align-items: center; gap: 3px; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--ink-soft) 40%, transparent); color: var(--ink-soft); font-family: var(--display); font-style: italic; font-size: 13.5px; letter-spacing: .01em; }
+.pw-spoken svg { width: 12px; height: 12px; stroke-width: 2; }
