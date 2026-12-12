@@ -1,5 +1,8 @@
 // The hero: a journal whose pages turn under your finger.
-import { esc, fmtTime, DAYS, MONTHS, clamp, animate, easeOutCubic, easeInOutCubic, haptic, fmtRelativeDue } from './util.js';
+import { esc, fmtTime, DAYS, MONTHS, clamp, animate, easeOutCubic, haptic, fmtRelativeDue } from './util.js';
+
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const easeOutQuart = (t) => 1 - Math.pow(1 - t, 4);
 import { render as renderVisual, CAPTIONS } from './visuals.js';
 
 const PROMPTS = [
@@ -38,6 +41,7 @@ export class Book {
     this.index = 0;
     this.busy = false;
     this.meta = { volume: 'I', owner: '' };
+    this.sketches = new Map(); // drawn sketches, reused so a page only draws itself once
 
     this.pagesEl.innerHTML = `
       <div class="page base"><div class="face-inner"></div><div class="cast"></div></div>
@@ -87,7 +91,14 @@ export class Book {
     el.dataset.index = i;
     if (p?.kind === 'entry' && p.entry.visual) {
       const fig = el.querySelector('.pg-visual');
-      try { const node = renderVisual(p.entry.visual, { seed: hashSeed(p.entry.id) }); if (node) fig.prepend(node); else fig.remove(); } catch (e) { fig.remove(); }
+      const key = p.entry.id + ':' + (p.entry.updatedAt || p.entry.createdAt);
+      try {
+        let node;
+        const hit = this.sketches.get(key);
+        if (hit) { node = hit.cloneNode(true); node.classList.add('drawn'); }
+        else { node = renderVisual(p.entry.visual, { seed: hashSeed(p.entry.id) }); if (node) this.sketches.set(key, node.cloneNode(true)); }
+        if (node) fig.prepend(node); else fig.remove();
+      } catch (e) { fig.remove(); }
     }
   }
 
@@ -174,12 +185,11 @@ export class Book {
     this.leaf.hidden = false;
     this.pagesEl.classList.add('flipping');
     if (dir > 0) {
+      moveChildren(this.base, this.front); // the visible page lifts off as the leaf
       this._fill(this.base, to);
-      this._fill(this.front, from);
       this._setAngle(0, dir);
     } else {
-      this._fill(this.base, from);
-      this._fill(this.front, to);
+      this._fill(this.front, to); // base keeps the visible page underneath
       this._setAngle(-180, dir);
     }
     this.leaf.classList.toggle('is-cover', this.pages[dir > 0 ? from : to].kind === 'cover');
@@ -187,18 +197,22 @@ export class Book {
     return true;
   }
 
-  async _settle(commit, velocity = 0, slow = false) {
+  async _settle(commit, velocity = 0, opening = false) {
     const { dir, to, from } = this.flip;
     const endA = (dir > 0) === commit ? -180 : 0;
     const remaining = Math.abs(endA - this.angle) / 180;
-    const duration = slow ? 1100 : clamp(160 + remaining * 420 - Math.abs(velocity) * 60, 160, 520);
+    // quick and decisive: a page turn is the most frequent gesture in the app
+    const duration = opening ? 640 : clamp(120 + remaining * 280 - Math.abs(velocity) * 80, 110, 340);
     this.busy = true;
-    await animate({ from: this.angle, to: endA, duration, ease: slow ? easeInOutCubic : easeOutCubic, onUpdate: (a) => { this.angle = a; this._setAngle(a, dir); } });
+    if (!reduceMotion()) await animate({ from: this.angle, to: endA, duration, ease: opening ? easeOutQuart : easeOutCubic, onUpdate: (a) => { this.angle = a; this._setAngle(a, dir); } });
     this.leaf.hidden = true;
     this.pagesEl.classList.remove('flipping');
     this.cast.style.background = 'none';
     this.index = commit ? to : from;
-    this._fill(this.base, this.index);
+    // hand the leaf's page back to the base instead of rebuilding it
+    if (dir > 0 && !commit) moveChildren(this.front, this.base);
+    else if (dir < 0 && commit) moveChildren(this.front, this.base);
+    this.base.dataset.index = this.index;
     this.flip = null;
     this.busy = false;
     if (commit) haptic(6);
@@ -211,12 +225,25 @@ export class Book {
     await this._settle(true);
   }
 
-  async go(target, { slow = false } = {}) {
+  async go(target) {
     target = clamp(target, 0, this.last);
     if (this.busy || this.flip || target === this.index) { if (target === this.index) this.paint(); return; }
     const dir = target > this.index ? 1 : -1;
     this._begin(dir, target);
-    await this._settle(true, 0, slow);
+    await this._settle(true, 0);
+  }
+
+  /** Jump straight to a page with no turn (used by shared-element transitions). */
+  jump(target) {
+    this.index = clamp(target, 0, this.last);
+    this.paint();
+  }
+
+  _springBack() {
+    const from = this.pagesEl.style.transform;
+    this.pagesEl.style.transform = '';
+    if (from) this.pagesEl.animate([{ transform: from }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+    haptic(3);
   }
 
   _bump(dir) {
@@ -253,8 +280,14 @@ export class Book {
           clearTimeout(this._lp);
           const dir = dx < 0 ? 1 : -1;
           if (this._begin(dir)) { s.mode = 'flip'; el.setPointerCapture(e.pointerId); }
-          else { s.mode = 'edge'; this._bump(dir); }
+          else { s.mode = 'edge'; el.setPointerCapture(e.pointerId); }
         } else if (Math.abs(dy) > 10) { s.mode = 'scroll'; clearTimeout(this._lp); }
+        return;
+      }
+      if (s.mode === 'edge') {
+        // elastic boundary: the book stretches with growing resistance past the first/last page
+        const pull = (dx * 0.5) / (1 + Math.abs(dx) / 220);
+        el.style.transform = `translateX(${pull}px) rotateY(${pull * -0.04}deg)`;
         return;
       }
       if (s.mode !== 'flip') return;
@@ -274,6 +307,7 @@ export class Book {
       if (!s || (e && e.pointerId !== s.id)) return;
       clearTimeout(this._lp);
       const st = s; s = null;
+      if (st.mode === 'edge') { this._springBack(); return; }
       if (st.mode === 'flip' && this.flip) {
         const { dir } = this.flip;
         const p = dir > 0 ? -this.angle / 180 : 1 + this.angle / 180;
@@ -285,6 +319,7 @@ export class Book {
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', (e) => {
+      if (s?.mode === 'edge') { s = null; this._springBack(); return; }
       if (s?.mode === 'flip' && this.flip) { s = null; this._settle(false); }
       else { clearTimeout(this._lp); s = null; }
     });
@@ -309,22 +344,34 @@ export class Book {
   }
 
   /** Repaint the visible page (after a task toggle etc). */
-  refresh() { if (!this.flip) this._fill(this.base, this.index); }
+  refresh() {
+    if (this.flip) return;
+    const y = this.base.querySelector('.pg-scroll')?.scrollTop || 0;
+    this._fill(this.base, this.index);
+    const sc = this.base.querySelector('.pg-scroll');
+    if (sc) sc.scrollTop = y; // keep your place when ticking a task
+  }
 
   /** Opening flourish: lift the cover off onto the latest page. */
   async open() {
     const target = this.entries.length ? this.last - 1 : this.last;
+    if (reduceMotion()) { this.jump(target); return; }
     this.index = 0;
     this.paint();
-    await new Promise((r) => setTimeout(r, 420));
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 90)));
     this._begin(1, target);
     await this._settle(true, 0, true);
   }
 
   markWritten() {
     const paper = this.base.querySelector('.paper');
-    if (paper) { paper.classList.remove('ink-in'); void paper.offsetWidth; paper.classList.add('ink-in'); setTimeout(() => paper.classList.remove('ink-in'), 3200); }
+    if (paper) { paper.classList.remove('ink-in'); void paper.offsetWidth; paper.classList.add('ink-in'); setTimeout(() => paper.classList.remove('ink-in'), 1400); }
   }
+}
+
+function moveChildren(from, to) {
+  to.replaceChildren(...from.childNodes);
+  to.dataset.index = from.dataset.index;
 }
 
 function captionFor(v) {

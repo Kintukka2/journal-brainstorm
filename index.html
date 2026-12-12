@@ -67,7 +67,10 @@
     <textarea id="composer-text" class="composer-text" placeholder="What if…" spellcheck="true"></textarea>
     <div class="composer-foot">
       <button class="ink-link dictate" id="composer-dictate">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        <span class="swap-icon" aria-hidden="true">
+          <svg class="i-a" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+          <svg class="i-b" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
+        </span>
         <span>Dictate</span>
       </button>
       <span class="count" id="composer-count"></span>
@@ -86,7 +89,7 @@
     <div class="rec-transcript" id="rec-transcript"></div>
     <div class="rec-actions">
       <button class="ink-link light" id="rec-cancel">Discard</button>
-      <button class="ribbon-btn light" id="rec-done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Done</span></button>
+      <button class="ribbon-btn light" id="rec-done"><span class="swap-icon" aria-hidden="true"><svg class="i-a" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="i-b spin" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg></span><span>Done</span></button>
     </div>
   </section>
 
@@ -190,7 +193,6 @@
   <!-- Page actions -->
   <div class="menu" id="page-menu" aria-hidden="true">
     <button data-act="edit">Edit page</button>
-    <button data-act="copy">Copy text</button>
     <button data-act="share">Share</button>
     <button data-act="delete" class="danger">Tear out page</button>
   </div>
