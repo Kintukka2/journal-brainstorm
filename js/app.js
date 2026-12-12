@@ -45,11 +45,38 @@ function applyLook() {
   if (book) { book.meta = { volume: st.volume || 'I', owner: st.ownerName }; book.refresh(); }
 }
 
+// ---------------------------------------------------------------- motion helpers
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Shared-element transition: `from` visibly grows into `to` (View Transitions API, Chrome/WebView). */
+function morph(from, to, update) {
+  if (!document.startViewTransition || calm() || !from || !to) { update(); return Promise.resolve(); }
+  from.style.viewTransitionName = 'morph';
+  document.documentElement.classList.add('vt');
+  const vt = document.startViewTransition(() => {
+    from.style.viewTransitionName = '';
+    to.style.viewTransitionName = 'morph';
+    update();
+  });
+  return vt.finished.catch(() => {}).finally(() => { to.style.viewTransitionName = ''; document.documentElement.classList.remove('vt'); });
+}
+
+/** Pulse to confirm: a quick swell + ink tick on the element that just succeeded. */
+function confirmPulse(el, label) {
+  if (!el) return;
+  const span = label ? el.querySelector('span:last-child') || el : null;
+  const before = span ? span.textContent : null;
+  if (span) span.textContent = label;
+  el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+  setTimeout(() => { el.classList.remove('pulse'); if (span && before != null && span.isConnected) span.textContent = before; }, 900);
+}
+
 // ---------------------------------------------------------------- overlays + Android back
 const stack = [];
 let swallowPop = 0;
-function openLayer(el, name) {
+function openLayer(el, name, { instant = false } = {}) {
   if (stack.includes(el)) return;
+  if (instant) { el.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => (el.style.transition = ''))); }
   stack.push(el);
   el.classList.add('open');
   el.setAttribute('aria-hidden', 'false');
@@ -57,10 +84,15 @@ function openLayer(el, name) {
   $('#scrim').classList.toggle('show', stack.some((x) => x.classList.contains('sheet') || x.classList.contains('menu')));
   history.pushState({ layer: name }, '');
 }
-function closeLayer(el, { fromPop = false } = {}) {
+function closeLayer(el, { fromPop = false, instant = false } = {}) {
   const i = stack.indexOf(el);
   if (i < 0) return;
+  if (!instant && !fromPop && el.dataset.morph && !calm()) {
+    // shrink back into the thing that opened it
+    return morph(el, $(el.dataset.morph), () => closeLayer(el, { instant: true }));
+  }
   stack.splice(i, 1);
+  if (instant) { el.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => (el.style.transition = ''))); }
   el.classList.remove('open');
   el.setAttribute('aria-hidden', 'true');
   el.dispatchEvent(new Event('closed'));
@@ -71,7 +103,7 @@ function closeLayer(el, { fromPop = false } = {}) {
 window.addEventListener('popstate', () => {
   if (swallowPop) { swallowPop--; return; }
   const top = stack[stack.length - 1];
-  if (top) closeLayer(top, { fromPop: true });
+  if (top) top.dataset.morph && !calm() ? morph(top, $(top.dataset.morph), () => closeLayer(top, { fromPop: true, instant: true })) : closeLayer(top, { fromPop: true });
 });
 $('#scrim').addEventListener('click', () => { const top = stack[stack.length - 1]; if (top) closeLayer(top); });
 $$('[data-close]').forEach((b) => b.addEventListener('click', () => closeLayer(b.closest('.sheet, .panel'))));
@@ -140,8 +172,9 @@ function openComposer(prefill = '') {
   ta.value = prefill || localStorage.getItem('folio:draft') || '';
   ta.placeholder = $('#ic-prompt').textContent;
   updateCount();
-  openLayer(composer, 'composer');
-  setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 260);
+  composer.dataset.morph = '#btn-write';
+  morph($('#btn-write'), composer, () => openLayer(composer, 'composer', { instant: true }));
+  setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 120);
 }
 function updateCount() {
   const w = (ta.value.match(/\S+/g) || []).length;
@@ -166,7 +199,7 @@ $('#composer-dictate').addEventListener('click', () => {
   if (!voiceSupported) return micError('unsupported');
   const base = ta.value.trim();
   const btn = $('#composer-dictate');
-  btn.classList.add('live');
+  btn.classList.add('live', 'swapped');
   btn.querySelector('span').textContent = 'Listening… tap to stop';
   inline = new Dictation({
     onUpdate: (t) => { ta.value = (base ? base + ' ' : '') + t; updateCount(); ta.scrollTop = ta.scrollHeight; },
@@ -179,7 +212,7 @@ async function stopInlineDictation() {
   if (!inline) return;
   const d = inline; inline = null;
   const btn = $('#composer-dictate');
-  btn.classList.remove('live');
+  btn.classList.remove('live', 'swapped');
   btn.querySelector('span').textContent = 'Dictate';
   const base = ta.value.slice(0, Math.max(0, ta.value.length - d.text.length)).trim();
   const segs = await d.stop();
@@ -205,7 +238,8 @@ function startRecording() {
   $('#rec-transcript').innerHTML = '';
   $('#rec-hint').textContent = 'Listening. Think out loud.';
   rec.classList.remove('heard');
-  openLayer(rec, 'recorder');
+  rec.dataset.morph = '#btn-mic';
+  morph($('#btn-mic'), rec, () => openLayer(rec, 'recorder', { instant: true }));
   recStart = Date.now();
   $('#rec-time').textContent = '0:00';
   recTimer = setInterval(() => {
@@ -275,13 +309,14 @@ rec.addEventListener('closed', () => { if (dict) { dict.abort(); dict = null; } 
 $('#rec-done').addEventListener('click', async () => {
   if (!dict) return;
   $('#rec-hint').textContent = 'Tidying up…';
+  $('#rec-done').classList.add('busy', 'swapped');
   const d = dict; dict = null;
   const segs = await d.stop();
   endRecUI();
-  closeLayer(rec);
+  $('#rec-done').classList.remove('busy', 'swapped');
+  closeLayer(rec, { instant: true });
   const raw = segs.join(' ').trim();
   if (!raw) return toast('No words came through. Try again a little closer to the phone.');
-  await wait(120);
   openFinish({ text: nlp.cleanTranscript(segs), raw, source: 'voice' });
 });
 
@@ -435,6 +470,7 @@ function addTape() {
   if (d && !d.tags.includes(name)) { d.tags.push(name); d.tagsTouched = true; }
   $('#tape-maker').hidden = true;
   paintTags();
+  confirmPulse($(`#tag-picker [data-tag="${CSS.escape(name)}"]`));
   haptic([5, 30, 5]);
 }
 $('#tape-add').addEventListener('click', addTape);
@@ -517,11 +553,14 @@ async function bind() {
   }
   if (!d.editingId) localStorage.removeItem('folio:draft');
   S.draft = null;
+  haptic([6, 40, 10]);
+  confirmPulse($('#finish-bind'), d.editingId ? 'Saved ✓' : 'Bound ✓');
+  await wait(320);
   // close sheets
   closeLayer(finish);
-  if (stack.includes(composer)) closeLayer(composer);
+  if (stack.includes(composer)) closeLayer(composer, { instant: true });
   ta.value = '';
-  await wait(260);
+  await wait(180);
   S.entries = (await store.all('entries')).sort((a, b) => a.createdAt - b.createdAt);
   S.tasks = await store.all('tasks');
   book.setEntries(S.entries, { silent: true });
@@ -530,7 +569,6 @@ async function bind() {
   if (target === book.index) { book.paint(); }
   else await book.go(target);
   book.markWritten();
-  haptic([8, 40, 12]);
   // in the APK, the first dated plan asks once whether Folio may remind you
   if (native.isNative && !S.settings.remindersAsked && d.todos.some((t) => t.keep && t.due)) {
     S.settings = store.settings.set({ remindersAsked: true });
@@ -580,12 +618,12 @@ menu.addEventListener('click', async (e) => {
 // ---------------------------------------------------------------- ledger
 const ledger = $('#ledger');
 let ledgerTab = 'search', tagFilter = null, calMonth = new Date(), calDay = null;
-$('#btn-ledger').addEventListener('click', () => { openLayer(ledger, 'ledger'); paintLedger(); });
+$('#btn-ledger').addEventListener('click', () => { openLayer(ledger, 'ledger'); ledger.classList.add('appear'); paintLedger(); setTimeout(() => ledger.classList.remove('appear'), 700); });
 $$('#ledger-tabs .tab-btn').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 function setTab(tab) {
   ledgerTab = tab;
   $$('#ledger-tabs .tab-btn').forEach((b) => { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
-  $$('#ledger .tab').forEach((t) => (t.hidden = t.dataset.tab !== tab));
+  $$('#ledger .tab').forEach((t) => { t.hidden = t.dataset.tab !== tab; if (!t.hidden) { t.classList.remove('swap'); void t.offsetWidth; t.classList.add('swap'); } });
   paintLedger();
 }
 function paintLedger() {
@@ -616,10 +654,9 @@ function resultCard(e, q) {
 }
 function bindResults(box) {
   box.querySelectorAll('.result').forEach((b) =>
-    b.addEventListener('click', async () => {
-      closeLayer(ledger);
-      await wait(280);
-      book.go(book.indexOfEntry(b.dataset.id));
+    b.addEventListener('click', () => {
+      haptic(4);
+      morph(b, $('#book'), () => { closeLayer(ledger, { instant: true }); book.jump(book.indexOfEntry(b.dataset.id)); });
     })
   );
 }
@@ -731,6 +768,7 @@ async function toggleTask(id) {
   haptic(t.done ? [5, 30, 5] : 4);
   book.refresh();
   if (ledger.classList.contains('open') && ledgerTab === 'tasks') paintTasks();
+  if (t.done) $$(`[data-task="${id}"], .task[data-id="${id}"]`).forEach((el) => confirmPulse(el));
 }
 $('#task-add').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -818,7 +856,7 @@ function paintSettings() {
     if (!key) return toast('Paste your API key first.');
     save({ apiKey: key });
     e.target.textContent = 'Testing…';
-    try { const { testKey } = await import('./ai.js'); await testKey(key); toast('Claude is connected ✦'); }
+    try { const { testKey } = await import('./ai.js'); await testKey(key); e.target.textContent = 'Test key'; confirmPulse(e.target, 'Connected ✓'); haptic([5, 30, 5]); return; }
     catch (err) { toast('Claude didn’t accept that key. Check it starts with sk-ant- and try again.'); console.warn(err); }
     e.target.textContent = 'Test key';
   });

@@ -1,5 +1,5 @@
 // Folio service worker: offline shell + runtime cache for fonts.
-const VERSION = 'folio-v4';
+const VERSION = 'folio-v5';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/book.js', 'js/nlp.js', 'js/store.js', 'js/tasks.js', 'js/util.js', 'js/visuals.js', 'js/voice.js', 'js/ai.js', 'js/native.js',
