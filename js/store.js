@@ -48,6 +48,7 @@ const DEFAULTS = {
   apiKey: '',
   aiPolish: true,
   reminders: false,
+  remindersAsked: false,
   ownerName: '',
   volume: 'I',
 };

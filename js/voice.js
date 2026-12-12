@@ -2,10 +2,99 @@
 // Android Chrome ends sessions after silence and can repeat cumulative finals; we restart
 // transparently and de-duplicate so the transcript reads as one continuous take.
 
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-export const voiceSupported = !!SR;
+import { isNative, plugin } from './native.js';
 
-export class Dictation {
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+export const voiceSupported = isNative ? !!plugin('SpeechRecognition') : !!SR;
+
+/** Picks Android's own recogniser inside the APK, Chrome's Web Speech in the browser. */
+export function Dictation(opts) {
+  return isNative ? new NativeDictation(opts) : new WebDictation(opts);
+}
+
+// Android's SpeechRecognizer via the Capacitor plugin. It stops after each pause, so we keep
+// restarting it and stitch every utterance into one take.
+class NativeDictation {
+  constructor({ onUpdate, onError, onLevel }) {
+    this.onUpdate = onUpdate;
+    this.onError = onError;
+    this.onLevel = onLevel || (() => {});
+    this.committed = [];
+    this.interim = '';
+    this.active = false;
+    this.sr = plugin('SpeechRecognition');
+    this.handles = [];
+  }
+  get segments() { return this.committed.filter(Boolean); }
+  get text() { return (this.committed.join(' ') + ' ' + this.interim).trim(); }
+
+  async start() {
+    const sr = this.sr;
+    try {
+      let perm = await sr.checkPermissions();
+      if (perm.speechRecognition !== 'granted') perm = await sr.requestPermissions();
+      if (perm.speechRecognition !== 'granted') { this.onError?.('denied'); return; }
+      const { available } = await sr.available();
+      if (!available) { this.onError?.('unsupported'); return; }
+    } catch (e) { this.onError?.('unsupported'); return; }
+    this.active = true;
+    this.handles.push(await sr.addListener('partialResults', ({ matches }) => {
+      if (!matches || !matches.length) return;
+      this.interim = matches[0];
+      this.onLevel(1);
+      this.onUpdate?.(this.text);
+    }));
+    this.handles.push(await sr.addListener('listeningState', ({ status }) => {
+      if (status === 'stopped') this._commitSoon();
+    }));
+    this._listen();
+    // watchdog: the recogniser can stop silently after an error ("no match", timeout)
+    this.dog = setInterval(async () => {
+      if (!this.active || this.committing || Date.now() - this.startedAt < 2500) return;
+      try { const { listening } = await sr.isListening(); if (!listening) this._commitSoon(); } catch {}
+    }, 1500);
+  }
+
+  _listen() {
+    if (!this.active) return;
+    this.startedAt = Date.now();
+    this.sr.start({ language: navigator.language || 'en-US', maxResults: 1, partialResults: true, popup: false }).catch(() => this._commitSoon());
+  }
+
+  _commitSoon() {
+    if (this.committing) return;
+    this.committing = true;
+    // Android delivers the final result just after "stopped"
+    setTimeout(() => {
+      if (this.interim) this.committed.push(this.interim.trim());
+      this.interim = '';
+      this.committing = false;
+      this.onUpdate?.(this.text);
+      if (this.active) this._listen();
+    }, 450);
+  }
+
+  async stop() {
+    this.active = false;
+    clearInterval(this.dog);
+    try { await this.sr.stop(); } catch {}
+    await new Promise((r) => setTimeout(r, 600));
+    if (this.interim) { this.committed.push(this.interim.trim()); this.interim = ''; }
+    this._unlisten();
+    return this.segments;
+  }
+
+  abort() {
+    this.active = false;
+    clearInterval(this.dog);
+    try { this.sr.stop(); } catch {}
+    this._unlisten();
+  }
+
+  _unlisten() { this.handles.forEach((h) => h && h.remove && h.remove()); this.handles = []; }
+}
+
+class WebDictation {
   constructor({ onUpdate, onError, onLevel }) {
     this.onUpdate = onUpdate;
     this.onError = onError;

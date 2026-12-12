@@ -1,9 +1,9 @@
 // Folio service worker: offline shell + runtime cache for fonts.
-const VERSION = 'folio-v3';
+const VERSION = 'folio-v4';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/book.js', 'js/nlp.js', 'js/store.js', 'js/tasks.js', 'js/util.js', 'js/visuals.js', 'js/voice.js', 'js/ai.js',
-  'vendor/rough.esm.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
+  'js/app.js', 'js/book.js', 'js/nlp.js', 'js/store.js', 'js/tasks.js', 'js/util.js', 'js/visuals.js', 'js/voice.js', 'js/ai.js', 'js/native.js',
+  'vendor/rough.esm.js', 'vendor/fonts/fonts.css', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {

@@ -32,3 +32,19 @@ Then open http://localhost:8765.
 - `js/ai.js`: optional Claude polish (Anthropic SDK, structured JSON output)
 - `js/tasks.js`: reminders and the calendar hand-off
 - `sw.js`, `manifest.webmanifest`: offline support and install
+
+## Android app (APK)
+Folio also ships as an Android app, built with [Capacitor](https://capacitorjs.com). Inside the APK:
+- Voice uses Android's own speech recogniser (the WebView has no Web Speech API).
+- Reminders are real scheduled notifications that fire even when the app is closed.
+- Export backup opens the share sheet, so you can save to Drive or Files.
+- Fonts are bundled, so everything works offline.
+
+To build it you need JDK 21 and the Android SDK (platform 36). Then run:
+```bash
+npm install
+npm run apk
+```
+The signed APK lands in `android/app/build/outputs/apk/release/app-release.apk`.
+
+Release signing reads `android/keystore.properties`, which points at your keystore. Both files are git-ignored. Keep the keystore safe: Android only installs updates signed with the same key. Without it, you have to uninstall the old app first, which deletes its data, so export a backup before doing that.

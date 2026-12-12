@@ -1,3 +1,11 @@
 node_modules/
 .wrangler/
 .DS_Store
+www/
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+*.keystore
+*.jks
+keystore.properties

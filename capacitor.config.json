@@ -1,0 +1,9 @@
+{
+  "appId": "app.folio.journal",
+  "appName": "Folio",
+  "webDir": "www",
+  "android": { "backgroundColor": "#1D1617" },
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_folio", "iconColor": "#9F6932" }
+  }
+}
