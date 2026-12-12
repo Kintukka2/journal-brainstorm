@@ -12,8 +12,8 @@
   --display: 'Cormorant Garamond', 'EB Garamond', serif;
   --ease: cubic-bezier(.22, .9, .26, 1);
   --spring: cubic-bezier(.34, 1.36, .5, 1);
-  --safe-b: env(safe-area-inset-bottom, 0px);
-  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-t: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
 }
 
 :root,

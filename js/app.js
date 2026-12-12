@@ -5,6 +5,7 @@ import { Book, hashSeed } from './book.js';
 import { candidates, render as renderVisual, VISUAL_LABELS } from './visuals.js';
 import { Dictation, voiceSupported } from './voice.js';
 import * as tasksMod from './tasks.js';
+import * as native from './native.js';
 
 const S = {
   entries: [],
@@ -39,6 +40,8 @@ function applyLook() {
   r.dataset.theme = st.theme;
   r.dataset.paper = st.paper;
   $('meta[name="theme-color"]').setAttribute('content', THEMES[st.theme]?.meta || '#1D1617');
+  // APK: light status-bar icons on dark rooms, dark icons on Daylight
+  native.plugin('SystemBars')?.setStyle({ style: st.theme === 'daylight' ? 'LIGHT' : 'DARK' }).catch?.(() => {});
   if (book) { book.meta = { volume: st.volume || 'I', owner: st.ownerName }; book.refresh(); }
 }
 
@@ -102,11 +105,21 @@ const book = new Book($('#book'), {
   },
 });
 
+// Reminders: real scheduled notifications in the APK, check-on-open in the browser.
+function remind() {
+  if (native.isNative) return native.syncReminders(S.tasks, S.settings.reminders);
+  if (S.settings.reminders) return tasksMod.checkDue(S.tasks, { enabled: true });
+}
+async function allowReminders() {
+  return native.isNative ? native.notificationsAllowed(true) : tasksMod.ensurePermission();
+}
+
 async function reload({ goTo } = {}) {
   S.entries = (await store.all('entries')).sort((a, b) => a.createdAt - b.createdAt);
   S.tasks = await store.all('tasks');
   book.setEntries(S.entries, { goTo });
   paintCard();
+  remind();
 }
 
 // the index card in the dock: next card number, today, and a prompt that changes per page
@@ -518,7 +531,13 @@ async function bind() {
   else await book.go(target);
   book.markWritten();
   haptic([8, 40, 12]);
-  if (S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true });
+  // in the APK, the first dated plan asks once whether Folio may remind you
+  if (native.isNative && !S.settings.remindersAsked && d.todos.some((t) => t.keep && t.due)) {
+    S.settings = store.settings.set({ remindersAsked: true });
+    const ok = await allowReminders();
+    S.settings = store.settings.set({ reminders: ok });
+  }
+  remind();
 }
 
 // ---------------------------------------------------------------- page menu
@@ -541,7 +560,8 @@ menu.addEventListener('click', async (e) => {
   if (act === 'copy') { await navigator.clipboard?.writeText(`${entry.title}\n\n${entry.body}`); toast('Page text copied'); }
   if (act === 'share') {
     const text = `${entry.title}\n${fmtLong(entry.createdAt)}\n\n${entry.body}`;
-    if (navigator.share) navigator.share({ title: entry.title, text }).catch(() => {});
+    if (native.isNative) native.shareText(entry.title, text).catch(() => {});
+    else if (navigator.share) navigator.share({ title: entry.title, text }).catch(() => {});
     else { await navigator.clipboard?.writeText(text); toast('Sharing isn’t available here, so the page text was copied instead.'); }
   }
   if (act === 'delete') {
@@ -695,8 +715,8 @@ function paintTasks() {
       const t = S.tasks.find((x) => x.id === id);
       await store.del('tasks', id);
       S.tasks = await store.all('tasks');
-      paintTasks(); book.refresh();
-      toast('Task deleted', { label: 'Undo', run: async () => { await store.put('tasks', t); S.tasks = await store.all('tasks'); paintTasks(); book.refresh(); } });
+      paintTasks(); book.refresh(); remind();
+      toast('Task deleted', { label: 'Undo', run: async () => { await store.put('tasks', t); S.tasks = await store.all('tasks'); paintTasks(); book.refresh(); remind(); } });
     });
     row.querySelector('.t-src')?.addEventListener('click', async (e) => { closeLayer(ledger); await wait(280); book.go(book.indexOfEntry(e.target.dataset.src)); });
   });
@@ -707,6 +727,7 @@ async function toggleTask(id) {
   t.done = !t.done;
   t.doneAt = t.done ? Date.now() : null;
   await store.put('tasks', t);
+  remind();
   haptic(t.done ? [5, 30, 5] : 4);
   book.refresh();
   if (ledger.classList.contains('open') && ledgerTab === 'tasks') paintTasks();
@@ -721,6 +742,7 @@ $('#task-add').addEventListener('submit', async (e) => {
   text = text.replace(/\s+(on|by|at)$/i, '');
   await store.put('tasks', { id: uid(), entryId: null, text: text.charAt(0).toUpperCase() + text.slice(1), due, done: false, createdAt: Date.now() });
   S.tasks = await store.all('tasks');
+  remind();
   inp.value = '';
   haptic(6);
   paintTasks();
@@ -768,7 +790,7 @@ function paintSettings() {
     <section class="set-sec">
       <h3>Reminders</h3>
       <div class="row-toggle"><span>Notify me when plans are due</span><button class="inkbox ${st.reminders ? 'on' : ''}" id="set-rem" role="switch" aria-checked="${st.reminders}" aria-label="Reminders"></button></div>
-      <p class="muted small">Reminders appear while Folio is open, or the next time you open it. For one at the exact time, tap the calendar icon on a task to add it to Google Calendar.</p>
+      <p class="muted small">${native.isNative ? 'Folio sends a notification when a task is due, even when the app is closed.' : 'Reminders appear while Folio is open, or the next time you open it. For one at the exact time, tap the calendar icon on a task to add it to Google Calendar.'}</p>
     </section>
     <section class="set-sec">
       <h3>Your pages</h3>
@@ -802,16 +824,21 @@ function paintSettings() {
   });
   $('#set-rem').addEventListener('click', async (e) => {
     let on = !S.settings.reminders;
-    if (on) on = await tasksMod.ensurePermission();
+    if (on) on = await allowReminders();
     if (!on && !S.settings.reminders) toast('Notifications are blocked. Allow them in Chrome’s site settings to get reminders.');
     save({ reminders: on });
     e.target.classList.toggle('on', on);
     e.target.setAttribute('aria-checked', on);
-    if (on) tasksMod.checkDue(S.tasks, { enabled: true });
+    remind();
   });
   $('#set-install')?.addEventListener('click', async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; paintSettings(); });
-  $('#set-export').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify({ app: 'folio', version: 1, exportedAt: new Date().toISOString(), entries: S.entries, tasks: S.tasks }, null, 2)], { type: 'application/json' });
+  $('#set-export').addEventListener('click', async () => {
+    const json = JSON.stringify({ app: 'folio', version: 1, exportedAt: new Date().toISOString(), entries: S.entries, tasks: S.tasks }, null, 2);
+    if (native.isNative) {
+      try { await native.shareBackup(json, `folio-${dayKey(Date.now())}.json`); } catch (err) { if (!/cancel/i.test(String(err))) toast('Couldn’t save the backup. Try again.'); }
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `folio-${dayKey(Date.now())}.json`;
@@ -895,16 +922,17 @@ The ledger (top left) finds pages by word, tape or day, and keeps your tasks. Se
   syncRegistry();
   document.body.classList.add('ready');
   await book.open();
-  if (S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true });
-  setInterval(() => S.settings.reminders && tasksMod.checkDue(S.tasks, { enabled: true }), 60e3);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true }); });
+  if (!native.isNative) {
+    setInterval(() => S.settings.reminders && tasksMod.checkDue(S.tasks, { enabled: true }), 60e3);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) remind(); });
+  }
   // deep links from the home-screen shortcuts
   const p = new URLSearchParams(location.search);
   if (p.get('do') === 'voice') setTimeout(startRecording, 300);
   if (p.get('do') === 'write') setTimeout(() => openComposer(), 300);
   if (p.get('do') === 'tasks') setTimeout(() => { openLayer(ledger, 'ledger'); setTab('tasks'); }, 300);
   if (p.get('do')) history.replaceState(null, '', location.pathname);
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && !native.isNative) {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !window.__reloaded) { window.__reloaded = true; location.reload(); } });
     navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
