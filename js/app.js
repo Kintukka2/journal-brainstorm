@@ -171,11 +171,10 @@ async function reload({ goTo } = {}) {
 }
 
 // the index card in the dock: next card number, today, and a prompt that changes per page
-const CARD_PROMPTS = ['Write a thought…', 'What if…', 'Today I noticed…', 'Note to future me…', 'One idea, half-formed…', 'Tomorrow I want to…', 'Something worth keeping…', 'A better way to…'];
+const CARD_PROMPTS = ['What if…', 'Today I noticed…', 'Note to future me…', 'One idea, half-formed…', 'Tomorrow I want to…', 'Something worth keeping…', 'A better way to…'];
 function paintCard() {
   const n = S.entries.length + 1;
-  const d = new Date();
-  $('#ic-prompt').textContent = CARD_PROMPTS[(n + d.getDate()) % CARD_PROMPTS.length];
+  ta.placeholder = CARD_PROMPTS[(n + new Date().getDate()) % CARD_PROMPTS.length];
 }
 
 // ---------------------------------------------------------------- composer
@@ -184,7 +183,6 @@ const ta = $('#composer-text');
 function openComposer(prefill = '') {
   $('#composer-date').textContent = fmtLong(Date.now());
   ta.value = prefill || localStorage.getItem('folio:draft') || '';
-  ta.placeholder = $('#ic-prompt').textContent;
   updateCount();
   composer.dataset.morph = '#btn-write';
   morph($('#btn-write'), composer, () => openLayer(composer, 'composer', { instant: true }));
@@ -695,7 +693,7 @@ function paintSearch() {
   const box = $('#search-results');
   box.innerHTML = res.length
     ? `<div class="results-meta">${res.length} ${res.length === 1 ? 'page' : 'pages'}${tf ? ` taped “${esc(tf)}”` : ''}</div>` + res.map((e) => resultCard(e, terms[0])).join('')
-    : `<div class="empty"><div class="empty-orn">❦</div>${S.entries.length ? `Nothing matches “${esc(raw || tagFilter || '')}”. Try fewer words or another tape.` : 'No pages yet. Close the ledger and tap the card or Speak to write your first.'}</div>`;
+    : `<div class="empty"><div class="empty-orn">❦</div>${S.entries.length ? `Nothing matches “${esc(raw || tagFilter || '')}”. Try fewer words or another tape.` : 'No pages yet. Close the ledger and tap Add entry to write your first.'}</div>`;
   bindResults(box);
 }
 $('#search-input').addEventListener('input', debounce(paintSearch, 120));
@@ -952,7 +950,7 @@ async function seedIfEmpty() {
   const now = Date.now();
   const body = `This is your book. Every thought you add becomes a dated page.
 
-- Tap Speak and think out loud, or tap the card to write
+- Tap Add entry to write, or the wax seal to speak
 - Folio tidies your words and titles the page
 - Add tapes, and keep any plans it spots as tasks
 - Pick a sketch if one helps

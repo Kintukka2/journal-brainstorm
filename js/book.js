@@ -129,7 +129,7 @@ export class Book {
         <div class="pg-head"><span class="ribbon"><b>${d.getDate()}</b> ${DAYS[d.getDay()]}</span><span class="pg-time">${MONTHS[d.getMonth()]}</span></div>
         <div class="blank-body">
           <div class="blank-prompt">${esc(prompt)}</div>
-          <div class="blank-hint">${this.entries.length ? 'Swipe right for earlier pages' : 'Your first page is waiting. Tap the card or Speak below.'}</div>
+          <div class="blank-hint">${this.entries.length ? 'Swipe right for earlier pages' : 'Your first page is waiting. Tap Add entry below.'}</div>
         </div>
         <div class="pg-foot"><span>${i}</span></div>
       </article>`;

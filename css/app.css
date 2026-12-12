@@ -103,6 +103,7 @@ body {
   height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr); /* never wider than the screen */
   overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   user-select: none;

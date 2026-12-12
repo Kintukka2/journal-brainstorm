@@ -12,7 +12,7 @@ Folio's voice is a quiet, well-made notebook: warm, plain and brief. It uses the
 | sketch | visual, graph | The drawing on a page. |
 | task | todo, plan | "Plans spotted" is fine on the finishing sheet. Elsewhere use "task". |
 | ledger | index, archive | The search, calendar and tasks panel. |
-| Speak / Write | record, dictate (except the Dictate link in the composer) | The two ways to start a page. |
+| Add entry / Speak | record, dictate (except the Dictate link in the composer) | The two ways to start a page: the leather strip reads “Add entry”, the wax seal is Speak. |
 | bind | save, submit | Saving a new page. Use "Save changes" when editing. |
 | tear out / tear off | delete | Pages are torn out, tapes are torn off. Use "Delete" for tasks. |
 
