@@ -7,6 +7,7 @@ import { Dictation, voiceSupported } from './voice.js';
 import * as tasksMod from './tasks.js';
 import * as native from './native.js';
 import { DrawPad, drawingSvg, hasDrawing } from './drawpad.js';
+import { keepAwake, allowSleep } from './awake.js';
 
 const S = {
   entries: [],
@@ -258,11 +259,13 @@ $('#composer-dictate').addEventListener('click', () => {
     onUpdate: (t) => { ta.value = (base ? base + ' ' : '') + t; updateCount(); ta.scrollTop = ta.scrollHeight; },
     onError: micError,
   });
+  keepAwake('dictate');
   inline.start();
   composer.dataset.spoken = '1';
 });
 async function stopInlineDictation() {
   if (!inline) return;
+  allowSleep('dictate');
   const d = inline; inline = null;
   const btn = $('#composer-dictate');
   btn.classList.remove('live', 'swapped');
@@ -312,8 +315,10 @@ function startRecording() {
     },
     onLevel: (v) => { level = Math.min(1.4, level + v * 0.5); },
     onError: (k) => { micError(k); if (k === 'denied') cancelRecording(); },
+    onResume: () => { $('#rec-hint').textContent = 'Listening again. Pick up where you left off.'; },
   });
   dict = d;
+  keepAwake('recorder');
   d.start();
   drawWave();
 }
@@ -350,7 +355,7 @@ function drawWave() {
   frame();
 }
 
-function endRecUI() { clearInterval(recTimer); cancelAnimationFrame(waveRAF); }
+function endRecUI() { clearInterval(recTimer); cancelAnimationFrame(waveRAF); allowSleep('recorder'); }
 function cancelRecording() {
   if (dict) dict.abort();
   dict = null;

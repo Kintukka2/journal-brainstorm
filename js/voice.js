@@ -15,7 +15,8 @@ export function Dictation(opts) {
 // Android's SpeechRecognizer via the Capacitor plugin. It stops after each pause, so we keep
 // restarting it and stitch every utterance into one take.
 class NativeDictation {
-  constructor({ onUpdate, onError, onLevel }) {
+  constructor({ onUpdate, onError, onLevel, onResume }) {
+    this.onResume = onResume;
     this.onUpdate = onUpdate;
     this.onError = onError;
     this.onLevel = onLevel || (() => {});
@@ -48,6 +49,13 @@ class NativeDictation {
       if (status === 'stopped') this._commitSoon();
     }));
     this._listen();
+    this._onVis = async () => {
+      if (document.visibilityState !== 'visible' || !this.active) return;
+      try { const { listening } = await this.sr.isListening(); if (listening) return; } catch {}
+      this.onResume?.();
+      this._commitSoon(); // commits what was heard before the pause, then listens again
+    };
+    document.addEventListener('visibilitychange', this._onVis);
     // watchdog: the recogniser can stop silently after an error ("no match", timeout)
     this.dog = setInterval(async () => {
       if (!this.active || this.committing || Date.now() - this.startedAt < 2500) return;
@@ -76,6 +84,7 @@ class NativeDictation {
 
   async stop() {
     this.active = false;
+    document.removeEventListener('visibilitychange', this._onVis);
     clearInterval(this.dog);
     try { await this.sr.stop(); } catch {}
     await new Promise((r) => setTimeout(r, 600));
@@ -86,6 +95,7 @@ class NativeDictation {
 
   abort() {
     this.active = false;
+    document.removeEventListener('visibilitychange', this._onVis);
     clearInterval(this.dog);
     try { this.sr.stop(); } catch {}
     this._unlisten();
@@ -95,7 +105,8 @@ class NativeDictation {
 }
 
 class WebDictation {
-  constructor({ onUpdate, onError, onLevel }) {
+  constructor({ onUpdate, onError, onLevel, onResume }) {
+    this.onResume = onResume;
     this.onUpdate = onUpdate;
     this.onError = onError;
     this.onLevel = onLevel || (() => {});
@@ -116,6 +127,13 @@ class WebDictation {
   start() {
     if (!SR) { this.onError?.('unsupported'); return; }
     this.active = true;
+    this._onVis = () => {
+      if (document.visibilityState !== 'visible' || !this.active || !this.paused) return;
+      this.paused = false;
+      this.onResume?.();
+      this._spawn();
+    };
+    document.addEventListener('visibilitychange', this._onVis);
     this._spawn();
   }
 
@@ -152,6 +170,7 @@ class WebDictation {
     r.onspeechstart = () => this.onLevel(1);
     r.onerror = (e) => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (document.hidden) return; // the system pauses the mic while hidden; we resume on return
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.active = false; this.onError?.('denied'); return; }
       if (e.error === 'network') { this.onError?.('network'); }
     };
@@ -162,7 +181,9 @@ class WebDictation {
       this.sessionFinals = [];
       this.interim = '';
       this.onUpdate?.(this.text);
-      if (this.active) setTimeout(() => this.active && this._spawn(), 120);
+      if (!this.active) return;
+      if (document.hidden) { this.paused = true; return; } // screen off / app switched: resume on return
+      setTimeout(() => this.active && this._spawn(), 120);
     };
     try { r.start(); } catch (err) { /* already started */ }
   }
@@ -170,6 +191,7 @@ class WebDictation {
   /** Stop and resolve with the final segment list once the engine flushes. */
   stop() {
     this.active = false;
+    document.removeEventListener('visibilitychange', this._onVis);
     return new Promise((resolve) => {
       const r = this.rec;
       if (!r) return resolve(this.segments);
@@ -189,6 +211,7 @@ class WebDictation {
 
   abort() {
     this.active = false;
+    document.removeEventListener('visibilitychange', this._onVis);
     try { this.rec && this.rec.abort(); } catch {}
   }
 }
