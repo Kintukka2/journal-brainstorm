@@ -1,0 +1,813 @@
+import { $, $$, esc, uid, fmtLong, fmtShort, fmtTime, dayKey, fmtRelativeDue, haptic, toast, debounce, DAYS, MONTHS, wait } from './util.js';
+import * as store from './store.js';
+import * as nlp from './nlp.js';
+import { Book, bodyHtml, hashSeed } from './book.js';
+import { candidates, render as renderVisual, VISUAL_LABELS } from './visuals.js';
+import { Dictation, voiceSupported } from './voice.js';
+import * as tasksMod from './tasks.js';
+
+const S = {
+  entries: [],
+  tasks: [],
+  settings: store.settings.get(),
+  draft: null,
+};
+
+// ---------------------------------------------------------------- look & feel
+const FONTS = {
+  caveat: { name: 'Handwritten', family: "'Caveat', cursive", scale: 1.32, lh: 1.32 },
+  kalam: { name: 'Notebook', family: "'Kalam', cursive", scale: 1.0, lh: 1.55 },
+  garamond: { name: 'Classic', family: "'EB Garamond', serif", scale: 1.08, lh: 1.55 },
+  cormorant: { name: 'Literary', family: "'Cormorant Garamond', serif", scale: 1.18, lh: 1.45 },
+  inter: { name: 'Modern', family: "'Inter', system-ui, sans-serif", scale: 0.93, lh: 1.6 },
+  typewriter: { name: 'Typewriter', family: "'Special Elite', monospace", scale: 0.95, lh: 1.6 },
+  fira: { name: 'Mono', family: "'Fira Code', monospace", scale: 0.86, lh: 1.65 },
+};
+const THEMES = {
+  library: { name: 'Old Library', sw: ['#1D1617', '#262630', '#2A374D', '#9F6932', '#522623'], meta: '#1D1617' },
+  reading: { name: 'Reading Room', sw: ['#2a0a0e', '#5A0F19', '#8A3119', '#945737', '#EBDACC'], meta: '#2a0a0e' },
+  daylight: { name: 'Daylight', sw: ['#EBDACC', '#f6efe6', '#945737', '#444A41', '#1D1617'], meta: '#e9dccd' },
+};
+
+function applyLook() {
+  const st = S.settings;
+  const f = FONTS[st.font] || FONTS.caveat;
+  const r = document.documentElement;
+  r.style.setProperty('--page-font', f.family);
+  r.style.setProperty('--page-scale', f.scale);
+  r.style.setProperty('--page-lh', f.lh);
+  r.dataset.theme = st.theme;
+  r.dataset.paper = st.paper;
+  $('meta[name="theme-color"]').setAttribute('content', THEMES[st.theme]?.meta || '#1D1617');
+  if (book) { book.meta = { volume: st.volume || 'I', owner: st.ownerName }; book.refresh(); }
+}
+
+// ---------------------------------------------------------------- overlays + Android back
+const stack = [];
+let swallowPop = 0;
+function openLayer(el, name) {
+  if (stack.includes(el)) return;
+  stack.push(el);
+  el.classList.add('open');
+  el.setAttribute('aria-hidden', 'false');
+  document.body.dataset.overlay = name;
+  $('#scrim').classList.toggle('show', stack.some((x) => x.classList.contains('sheet') || x.classList.contains('menu')));
+  history.pushState({ layer: name }, '');
+}
+function closeLayer(el, { fromPop = false } = {}) {
+  const i = stack.indexOf(el);
+  if (i < 0) return;
+  stack.splice(i, 1);
+  el.classList.remove('open');
+  el.setAttribute('aria-hidden', 'true');
+  el.dispatchEvent(new Event('closed'));
+  if (!stack.length) delete document.body.dataset.overlay;
+  $('#scrim').classList.toggle('show', stack.some((x) => x.classList.contains('sheet') || x.classList.contains('menu')));
+  if (!fromPop) { swallowPop++; history.back(); }
+}
+window.addEventListener('popstate', () => {
+  if (swallowPop) { swallowPop--; return; }
+  const top = stack[stack.length - 1];
+  if (top) closeLayer(top, { fromPop: true });
+});
+$('#scrim').addEventListener('click', () => { const top = stack[stack.length - 1]; if (top) closeLayer(top); });
+$$('[data-close]').forEach((b) => b.addEventListener('click', () => closeLayer(b.closest('.sheet, .panel'))));
+
+// swipe-down to dismiss sheets
+$$('.sheet').forEach((sheet) => {
+  const grip = sheet.querySelector('.sheet-grip');
+  let y0 = null, dy = 0;
+  const target = sheet.querySelector('.sheet-head');
+  [grip, target].forEach((h) => {
+    h.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; h.setPointerCapture(e.pointerId); });
+    h.addEventListener('pointermove', (e) => { if (y0 == null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; });
+    const up = () => { if (y0 == null) return; y0 = null; sheet.style.transition = ''; sheet.style.transform = ''; if (dy > 110) closeLayer(sheet); };
+    h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  });
+});
+
+// ---------------------------------------------------------------- book
+const book = new Book($('#book'), {
+  getTasks: (entryId) => S.tasks.filter((t) => t.entryId === entryId),
+  onToggleTodo: (id) => toggleTask(id),
+  onMenu: (entry, pt) => openMenu(entry, pt),
+  onChange: (i, p) => {
+    const n = S.entries.length;
+    const ind = $('#page-indicator');
+    if (p.kind === 'cover') ind.textContent = 'cover';
+    else if (p.kind === 'blank') ind.textContent = 'a fresh page';
+    else ind.textContent = `${i} of ${n}`;
+    $('#book').classList.toggle('on-cover', p.kind === 'cover');
+  },
+});
+
+async function reload({ goTo } = {}) {
+  S.entries = (await store.all('entries')).sort((a, b) => a.createdAt - b.createdAt);
+  S.tasks = await store.all('tasks');
+  book.setEntries(S.entries, { goTo });
+}
+
+// ---------------------------------------------------------------- composer
+const composer = $('#composer');
+const ta = $('#composer-text');
+function openComposer(prefill = '') {
+  $('#composer-date').textContent = fmtLong(Date.now());
+  ta.value = prefill || localStorage.getItem('folio:draft') || '';
+  updateCount();
+  openLayer(composer, 'composer');
+  setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 260);
+}
+function updateCount() {
+  const w = (ta.value.match(/\S+/g) || []).length;
+  $('#composer-count').textContent = w ? `${w} word${w === 1 ? '' : 's'}` : '';
+  $('#composer-next').disabled = !ta.value.trim();
+}
+ta.addEventListener('input', () => { localStorage.setItem('folio:draft', ta.value); updateCount(); });
+composer.addEventListener('closed', () => stopInlineDictation());
+$('#btn-write').addEventListener('click', () => openComposer());
+$('#composer-next').addEventListener('click', () => {
+  const text = ta.value.trim();
+  if (!text) return;
+  stopInlineDictation();
+  const src = composer.dataset.spoken ? 'voice' : 'text';
+  delete composer.dataset.spoken;
+  openFinish({ text: src === 'voice' ? text : nlp.tidyTyped(text), source: src });
+});
+
+let inline = null;
+$('#composer-dictate').addEventListener('click', () => {
+  if (inline) return stopInlineDictation();
+  if (!voiceSupported) return toast('Voice needs Chrome on Android');
+  const base = ta.value.trim();
+  const btn = $('#composer-dictate');
+  btn.classList.add('live');
+  btn.lastChild.textContent = ' Listening… tap to stop';
+  inline = new Dictation({
+    onUpdate: (t) => { ta.value = (base ? base + ' ' : '') + t; updateCount(); ta.scrollTop = ta.scrollHeight; },
+    onError: micError,
+  });
+  inline.start();
+  composer.dataset.spoken = '1';
+});
+async function stopInlineDictation() {
+  if (!inline) return;
+  const d = inline; inline = null;
+  const btn = $('#composer-dictate');
+  btn.classList.remove('live');
+  btn.lastChild.textContent = ' Dictate';
+  const base = ta.value.slice(0, Math.max(0, ta.value.length - d.text.length)).trim();
+  const segs = await d.stop();
+  if (segs.length) ta.value = (base ? base + '\n\n' : '') + nlp.cleanTranscript(segs);
+  localStorage.setItem('folio:draft', ta.value);
+  updateCount();
+}
+
+function micError(kind) {
+  if (kind === 'denied') toast('Microphone is blocked. Allow it in Chrome site settings.');
+  else if (kind === 'network') toast('Voice needs a connection for this one.');
+  else if (kind === 'unsupported') toast('Voice is not supported in this browser');
+}
+
+// ---------------------------------------------------------------- recorder
+const rec = $('#recorder');
+let dict = null, recTimer = null, recStart = 0, level = 0, waveRAF = null;
+$('#btn-mic').addEventListener('click', startRecording);
+
+function startRecording() {
+  if (!voiceSupported) { toast('Voice is not available here, so type instead'); return openComposer(); }
+  haptic(10);
+  $('#rec-transcript').innerHTML = '';
+  $('#rec-hint').textContent = 'Listening. Think out loud.';
+  rec.classList.remove('heard');
+  openLayer(rec, 'recorder');
+  recStart = Date.now();
+  $('#rec-time').textContent = '0:00';
+  recTimer = setInterval(() => {
+    const s = Math.floor((Date.now() - recStart) / 1000);
+    $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 500);
+  const d = new Dictation({
+    onUpdate: () => {
+      if (!rec.classList.contains('open')) return;
+      rec.classList.add('heard');
+      const full = esc(d.segments.join(' '));
+      const tail = d.interim ? ` <span class="interim">${esc(d.interim)}</span>` : '';
+      const box = $('#rec-transcript');
+      box.innerHTML = full + tail;
+      box.scrollTop = box.scrollHeight;
+      $('#rec-hint').textContent = 'Keep going, or tap ✓ when done.';
+    },
+    onLevel: (v) => { level = Math.min(1.4, level + v * 0.5); },
+    onError: (k) => { micError(k); if (k === 'denied') cancelRecording(); },
+  });
+  dict = d;
+  d.start();
+  drawWave();
+}
+
+function drawWave() {
+  const c = $('#rec-wave');
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height, cx = W / 2, cy = H / 2;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-hi').trim() || '#c8924f';
+  let t = 0;
+  cancelAnimationFrame(waveRAF);
+  const frame = () => {
+    t += 0.016;
+    level *= 0.94;
+    const breath = 0.18 + Math.sin(t * 1.6) * 0.05 + level * 0.5;
+    ctx.clearRect(0, 0, W, H);
+    for (let ring = 0; ring < 3; ring++) {
+      ctx.beginPath();
+      const base = 150 + ring * 26;
+      for (let a = 0; a <= Math.PI * 2 + 0.01; a += Math.PI / 90) {
+        const n = Math.sin(a * 3 + t * (1.4 + ring * 0.3)) * 0.5 + Math.sin(a * 5 - t * 2.1 + ring) * 0.35 + Math.sin(a * 8 + t * 3.3) * 0.15;
+        const r = base + n * 34 * breath * (1 - ring * 0.22);
+        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+        a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.75 - ring * 0.25;
+      ctx.lineWidth = 2.2 - ring * 0.6;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    if (rec.classList.contains('open')) waveRAF = requestAnimationFrame(frame);
+  };
+  frame();
+}
+
+function endRecUI() { clearInterval(recTimer); cancelAnimationFrame(waveRAF); }
+function cancelRecording() {
+  if (dict) dict.abort();
+  dict = null;
+  endRecUI();
+  closeLayer(rec);
+}
+$('#rec-cancel').addEventListener('click', cancelRecording);
+rec.addEventListener('closed', () => { if (dict) { dict.abort(); dict = null; } endRecUI(); });
+$('#rec-done').addEventListener('click', async () => {
+  if (!dict) return;
+  $('#rec-hint').textContent = 'Tidying up…';
+  const d = dict; dict = null;
+  const segs = await d.stop();
+  endRecUI();
+  closeLayer(rec);
+  const raw = segs.join(' ').trim();
+  if (!raw) return toast('Didn’t catch anything. Try again?');
+  await wait(120);
+  openFinish({ text: nlp.cleanTranscript(segs), raw, source: 'voice' });
+});
+
+// ---------------------------------------------------------------- finishing touches
+const finish = $('#finish');
+const allTags = () => {
+  const m = new Map();
+  for (const e of S.entries) for (const t of e.tags || []) m.set(t, (m.get(t) || 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+};
+
+function openFinish({ text, raw, source, editing }) {
+  const known = allTags();
+  const d = editing
+    ? {
+        editingId: editing.id,
+        createdAt: editing.createdAt,
+        source: editing.source,
+        title: editing.title,
+        body: editing.body,
+        tags: [...(editing.tags || [])],
+        suggested: [...new Set([...(editing.tags || []), ...nlp.suggestTags(editing.body, known)])],
+        todos: [],
+        visual: editing.visual || null,
+        aiVisual: editing.aiVisual || null,
+        titleTouched: true,
+      }
+    : {
+        source,
+        raw: raw || text,
+        title: nlp.autoTitle(text),
+        body: text,
+        tags: [],
+        suggested: nlp.suggestTags(text, known),
+        todos: nlp.extractTodos(text).map((t) => ({ ...t, keep: true })),
+        visual: null,
+        aiVisual: null,
+      };
+  // preselect strongest guess so a quick "Bind" still files things sensibly
+  if (!editing && d.suggested[0] && ['idea', 'journal', 'plans'].includes(d.suggested[0])) d.tags = [d.suggested[0]];
+  S.draft = d;
+  $('#finish-title').value = d.title;
+  $('#finish-body').value = d.body;
+  autoGrow($('#finish-body'));
+  $('#finish-bind-label').textContent = editing ? 'Save page' : 'Bind into journal';
+  paintTags();
+  paintTodos();
+  paintVisuals();
+  openLayer(finish, 'finish');
+  if (!editing && S.settings.apiKey && S.settings.aiPolish) runPolish(d, known);
+}
+
+async function runPolish(d, known) {
+  const banner = $('#polish-banner');
+  banner.hidden = false;
+  try {
+    const { polish } = await import('./ai.js');
+    const out = await polish({ apiKey: S.settings.apiKey, text: d.raw || d.body, knownTags: known });
+    if (S.draft !== d) return;
+    if ($('#finish-body').value === d.body) { d.body = out.body; $('#finish-body').value = out.body; autoGrow($('#finish-body')); }
+    if (!d.titleTouched) { d.title = out.title; $('#finish-title').value = out.title; }
+    d.suggested = [...new Set([...out.tags, ...d.suggested])].slice(0, 8);
+    if (!d.tagsTouched) d.tags = out.tags.slice(0, 2);
+    if (out.todos.length) d.todos = out.todos.map((t) => ({ ...t, keep: true }));
+    d.aiVisual = out.visual?.type !== 'none' ? out.visual : null;
+    paintTags(); paintTodos(); paintVisuals();
+  } catch (err) {
+    console.warn(err);
+    if (S.draft === d) toast('Claude was unreachable. Kept the offline cleanup.');
+  } finally {
+    banner.hidden = true;
+  }
+}
+
+function autoGrow(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 4, window.innerHeight * 0.42) + 'px'; }
+$('#finish-body').addEventListener('input', (e) => {
+  autoGrow(e.target);
+  S.draft.body = e.target.value;
+  refreshAnalysis();
+});
+$('#finish-title').addEventListener('input', (e) => { S.draft.title = e.target.value; S.draft.titleTouched = true; });
+const refreshAnalysis = debounce(() => {
+  const d = S.draft;
+  if (!d) return;
+  if (!d.editingId) d.todos = nlp.extractTodos(d.body).map((t) => ({ ...t, keep: !d.todos.find((x) => x.text === t.text && !x.keep) }));
+  paintTodos();
+  paintVisuals();
+}, 450);
+
+function paintTags() {
+  const d = S.draft;
+  const pool = [...new Set([...d.tags, ...d.suggested, ...allTags().slice(0, 6)])].slice(0, 12);
+  const box = $('#tag-picker');
+  box.innerHTML =
+    pool.map((t) => `<button class="tag-chip ${d.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`).join('') +
+    `<label class="tag-new"><span>+</span><input placeholder="new tag" maxlength="24" enterkeyhint="done" /></label>`;
+  box.querySelectorAll('.tag-chip').forEach((b) =>
+    b.addEventListener('click', () => {
+      const t = b.dataset.tag;
+      d.tagsTouched = true;
+      d.tags = d.tags.includes(t) ? d.tags.filter((x) => x !== t) : [...d.tags, t];
+      b.classList.toggle('on');
+      haptic(4);
+    })
+  );
+  const inp = box.querySelector('input');
+  const add = () => {
+    const t = inp.value.trim().toLowerCase().replace(/^#/, '').replace(/\s+/g, '-');
+    if (!t) return;
+    d.tagsTouched = true;
+    if (!d.tags.includes(t)) d.tags.push(t);
+    if (!d.suggested.includes(t)) d.suggested.unshift(t);
+    paintTags();
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  inp.addEventListener('blur', add);
+}
+
+function paintTodos() {
+  const d = S.draft;
+  const field = $('#todo-field');
+  field.hidden = !d.todos.length;
+  $('#todo-picker').innerHTML = d.todos
+    .map((t, i) => `<button class="todo-row ${t.keep ? 'on' : ''}" data-i="${i}"><span class="box"></span><span class="tt">${esc(t.text)}</span>${t.due ? `<span class="due">${esc(fmtRelativeDue(t.due))}</span>` : '<span class="due muted">no date</span>'}</button>`)
+    .join('');
+  $$('#todo-picker .todo-row').forEach((b) => b.addEventListener('click', () => { const t = d.todos[+b.dataset.i]; t.keep = !t.keep; b.classList.toggle('on'); haptic(4); }));
+}
+
+function paintVisuals() {
+  const d = S.draft;
+  const probe = { id: 'draft', title: $('#finish-title').value, body: d.body, todos: d.todos.filter((t) => t.keep), aiVisual: d.aiVisual };
+  d.candidates = candidates(probe);
+  if (d.visual && !d.candidates.find((c) => c.type === d.visual.type && !!c.ai === !!d.visual.ai)) d.candidates.unshift(d.visual);
+  const box = $('#visual-picker');
+  box.innerHTML = `<button class="vis-tile ${!d.visual ? 'on' : ''}" data-i="-1"><div class="vis-none">No sketch<br><small>just words</small></div><span>None</span></button>`;
+  d.candidates.forEach((c, i) => {
+    const b = document.createElement('button');
+    const on = d.visual && d.visual.type === c.type && !!d.visual.ai === !!c.ai;
+    b.className = 'vis-tile' + (on ? ' on' : '');
+    b.dataset.i = i;
+    const wrap = document.createElement('div');
+    wrap.className = 'vis-prev paper-mini';
+    try { wrap.appendChild(renderVisual(c, { mini: true, seed: 7 })); } catch {}
+    b.appendChild(wrap);
+    const lab = document.createElement('span');
+    lab.innerHTML = esc(VISUAL_LABELS[c.type]) + (c.ai ? ' <em>✦</em>' : '');
+    b.appendChild(lab);
+    box.appendChild(b);
+  });
+  if (!d.candidates.length) box.insertAdjacentHTML('beforeend', `<p class="muted small vis-empty">Write a little more and sketches appear: steps, idea maps, numbers, moods.</p>`);
+  box.querySelectorAll('.vis-tile').forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = +b.dataset.i;
+      d.visual = i < 0 ? null : d.candidates[i];
+      box.querySelectorAll('.vis-tile').forEach((x) => x.classList.toggle('on', x === b));
+      haptic(4);
+    })
+  );
+}
+
+$('#finish-bind').addEventListener('click', bind);
+async function bind() {
+  const d = S.draft;
+  if (!d) return;
+  const body = $('#finish-body').value.trim();
+  if (!body) return toast('The page is empty');
+  const id = d.editingId || uid();
+  const prev = S.entries.find((e) => e.id === id);
+  const entry = {
+    ...(prev || {}),
+    id,
+    createdAt: d.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    title: $('#finish-title').value.trim() || nlp.autoTitle(body),
+    body,
+    tags: d.tags,
+    visual: d.visual ? { type: d.visual.type, data: d.visual.data, ai: !!d.visual.ai } : null,
+    aiVisual: d.aiVisual || null,
+    source: d.source || 'text',
+  };
+  await store.put('entries', entry);
+  const existing = S.tasks.filter((t) => t.entryId === id).map((t) => t.text.toLowerCase());
+  for (const t of d.todos.filter((t) => t.keep && !existing.includes(t.text.toLowerCase()))) {
+    await store.put('tasks', { id: uid(), entryId: id, text: t.text, due: t.due || null, done: false, createdAt: Date.now() });
+  }
+  if (!d.editingId) localStorage.removeItem('folio:draft');
+  S.draft = null;
+  // close sheets
+  closeLayer(finish);
+  if (stack.includes(composer)) closeLayer(composer);
+  ta.value = '';
+  await wait(260);
+  S.entries = (await store.all('entries')).sort((a, b) => a.createdAt - b.createdAt);
+  S.tasks = await store.all('tasks');
+  book.setEntries(S.entries, { silent: true });
+  const target = book.indexOfEntry(id);
+  if (target === book.index) { book.paint(); }
+  else await book.go(target);
+  book.markWritten();
+  haptic([8, 40, 12]);
+  if (S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true });
+}
+
+// ---------------------------------------------------------------- page menu
+const menu = $('#page-menu');
+let menuEntry = null;
+function openMenu(entry, pt) {
+  menuEntry = entry;
+  const W = window.innerWidth, H = window.innerHeight;
+  menu.style.left = Math.min(Math.max(12, pt.x - 100), W - 212) + 'px';
+  menu.style.top = Math.min(Math.max(70, pt.y - 20), H - 240) + 'px';
+  openLayer(menu, 'menu');
+}
+menu.addEventListener('click', async (e) => {
+  const act = e.target.closest('button')?.dataset.act;
+  if (!act || !menuEntry) return;
+  const entry = menuEntry;
+  closeLayer(menu);
+  await wait(60);
+  if (act === 'edit') openFinish({ editing: entry });
+  if (act === 'copy') { await navigator.clipboard?.writeText(`${entry.title}\n\n${entry.body}`); toast('Copied'); }
+  if (act === 'share') {
+    const text = `${entry.title}\n${fmtLong(entry.createdAt)}\n\n${entry.body}`;
+    if (navigator.share) navigator.share({ title: entry.title, text }).catch(() => {});
+    else { await navigator.clipboard?.writeText(text); toast('Copied to share'); }
+  }
+  if (act === 'delete') {
+    const tasks = S.tasks.filter((t) => t.entryId === entry.id);
+    await store.del('entries', entry.id);
+    for (const t of tasks) await store.del('tasks', t.id);
+    await reload();
+    book.paint();
+    toast('Page torn out', {
+      label: 'Undo',
+      run: async () => { await store.put('entries', entry); for (const t of tasks) await store.put('tasks', t); await reload({ goTo: undefined }); book.go(book.indexOfEntry(entry.id)); },
+    });
+  }
+});
+
+// ---------------------------------------------------------------- ledger
+const ledger = $('#ledger');
+let ledgerTab = 'search', tagFilter = null, calMonth = new Date(), calDay = null;
+$('#btn-ledger').addEventListener('click', () => { openLayer(ledger, 'ledger'); paintLedger(); });
+$$('#ledger-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+function setTab(tab) {
+  ledgerTab = tab;
+  $$('#ledger-tabs .seg-btn').forEach((b, i) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    if (b.dataset.tab === tab) $('#ledger-tabs .seg-ink').style.transform = `translateX(${i * 100}%)`;
+  });
+  $$('#ledger .tab').forEach((t) => (t.hidden = t.dataset.tab !== tab));
+  paintLedger();
+}
+function paintLedger() {
+  if (ledgerTab === 'search') paintSearch();
+  if (ledgerTab === 'calendar') paintCalendar();
+  if (ledgerTab === 'tasks') paintTasks();
+}
+
+function resultCard(e, q) {
+  const d = new Date(e.createdAt);
+  let snip = e.body.replace(/\n+/g, ' ');
+  if (q) {
+    const i = snip.toLowerCase().indexOf(q.toLowerCase());
+    if (i > 40) snip = '…' + snip.slice(i - 30);
+  }
+  snip = snip.slice(0, 150);
+  let html = esc(snip);
+  if (q) html = html.replace(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'), '<mark>$1</mark>');
+  return `<button class="result" data-id="${e.id}">
+    <div class="r-date"><b>${d.getDate()}</b><span>${MONTHS[d.getMonth()].slice(0, 3)}</span></div>
+    <div class="r-main">
+      <div class="r-title">${esc(e.title)}</div>
+      <div class="r-snip">${html}</div>
+      ${e.tags?.length ? `<div class="r-tags">${e.tags.map((t) => `<span>#${esc(t)}</span>`).join('')}</div>` : ''}
+    </div>
+    ${e.visual ? '<span class="r-vis" title="has sketch">✎</span>' : ''}
+  </button>`;
+}
+function bindResults(box) {
+  box.querySelectorAll('.result').forEach((b) =>
+    b.addEventListener('click', async () => {
+      closeLayer(ledger);
+      await wait(280);
+      book.go(book.indexOfEntry(b.dataset.id));
+    })
+  );
+}
+
+function paintSearch() {
+  const raw = $('#search-input').value.trim();
+  const tags = allTags();
+  const counts = {};
+  S.entries.forEach((e) => (e.tags || []).forEach((t) => (counts[t] = (counts[t] || 0) + 1)));
+  $('#tag-cloud').innerHTML = tags.map((t) => `<button class="tag-chip ${tagFilter === t ? 'on' : ''}" data-tag="${esc(t)}">#${esc(t)} <small>${counts[t]}</small></button>`).join('');
+  $$('#tag-cloud .tag-chip').forEach((b) => b.addEventListener('click', () => { tagFilter = tagFilter === b.dataset.tag ? null : b.dataset.tag; haptic(4); paintSearch(); }));
+  let q = raw;
+  let tf = tagFilter;
+  const hm = raw.match(/#(\S+)/);
+  if (hm) { tf = hm[1].toLowerCase(); q = raw.replace(hm[0], '').trim(); }
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const res = S.entries
+    .filter((e) => (!tf || (e.tags || []).includes(tf)) && terms.every((t) => (e.title + ' ' + e.body + ' ' + (e.tags || []).join(' ')).toLowerCase().includes(t)))
+    .reverse();
+  const box = $('#search-results');
+  box.innerHTML = res.length
+    ? `<div class="results-meta">${res.length} ${res.length === 1 ? 'page' : 'pages'}${tf ? ` tagged #${esc(tf)}` : ''}</div>` + res.map((e) => resultCard(e, terms[0])).join('')
+    : `<div class="empty"><div class="empty-orn">❦</div>${S.entries.length ? 'Nothing matches that.' : 'No pages yet. Your ideas will gather here.'}</div>`;
+  bindResults(box);
+}
+$('#search-input').addEventListener('input', debounce(paintSearch, 120));
+
+function paintCalendar() {
+  const y = calMonth.getFullYear(), m = calMonth.getMonth();
+  $('#cal-month').innerHTML = `${MONTHS[m]} <span>${y}</span>`;
+  const byDay = {};
+  S.entries.forEach((e) => { const k = dayKey(e.createdAt); (byDay[k] = byDay[k] || []).push(e); });
+  const tasksByDay = {};
+  S.tasks.filter((t) => t.due && !t.done).forEach((t) => { const k = dayKey(t.due); tasksByDay[k] = (tasksByDay[k] || 0) + 1; });
+  const first = new Date(y, m, 1);
+  const startPad = (first.getDay() + 6) % 7; // Monday first
+  const days = new Date(y, m + 1, 0).getDate();
+  const todayK = dayKey(Date.now());
+  let html = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<div class="cal-dow">${d}</div>`).join('');
+  for (let i = 0; i < startPad; i++) html += '<div></div>';
+  for (let d = 1; d <= days; d++) {
+    const k = dayKey(new Date(y, m, d));
+    const n = byDay[k]?.length || 0;
+    const cls = ['cal-day', n ? 'has' : '', k === todayK ? 'today' : '', calDay === k ? 'sel' : '', n >= 3 ? 'lots' : n === 2 ? 'some' : ''].join(' ');
+    html += `<button class="${cls}" data-k="${k}"><span>${d}</span>${n ? `<i style="--n:${Math.min(n, 4)}"></i>` : ''}${tasksByDay[k] ? '<u></u>' : ''}</button>`;
+  }
+  $('#cal-grid').innerHTML = html;
+  $$('#cal-grid .cal-day').forEach((b) => b.addEventListener('click', () => { calDay = calDay === b.dataset.k ? null : b.dataset.k; haptic(4); paintCalendar(); }));
+  // stats
+  const monthEntries = S.entries.filter((e) => { const d = new Date(e.createdAt); return d.getFullYear() === y && d.getMonth() === m; });
+  let streak = 0;
+  for (let d = new Date(); ; d.setDate(d.getDate() - 1)) { if (byDay[dayKey(d)]) streak++; else if (dayKey(d) !== todayK) break; if (streak > 3650) break; }
+  const words = monthEntries.reduce((a, e) => a + (e.body.match(/\S+/g) || []).length, 0);
+  $('#cal-stats').innerHTML = `<div><b>${monthEntries.length}</b><span>pages</span></div><div><b>${words.toLocaleString()}</b><span>words</span></div><div><b>${streak}</b><span>day streak</span></div>`;
+  const list = calDay ? byDay[calDay] || [] : monthEntries;
+  const box = $('#cal-results');
+  const label = calDay ? fmtLong(new Date(calDay + 'T12:00')) : `All of ${MONTHS[m]}`;
+  const dueThatDay = calDay ? S.tasks.filter((t) => t.due && dayKey(t.due) === calDay) : [];
+  box.innerHTML = `<div class="results-meta">${esc(label)}</div>` +
+    (dueThatDay.length ? `<div class="cal-due">${dueThatDay.map((t) => `<span class="${t.done ? 'done' : ''}">◦ ${esc(t.text)}</span>`).join('')}</div>` : '') +
+    (list.length ? [...list].reverse().map((e) => resultCard(e)).join('') : `<div class="empty small">No pages ${calDay ? 'that day' : 'this month'}.</div>`);
+  bindResults(box);
+}
+$('#cal-prev').addEventListener('click', () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); calDay = null; paintCalendar(); });
+$('#cal-next').addEventListener('click', () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); calDay = null; paintCalendar(); });
+
+function paintTasks() {
+  const g = tasksMod.groupTasks(S.tasks);
+  const box = $('#task-list');
+  const sections = Object.entries(g).filter(([, v]) => v.length);
+  box.innerHTML = sections.length
+    ? sections
+        .map(([name, items]) => `<div class="task-group ${name === 'Overdue' ? 'overdue' : ''}"><div class="tg-name">${name}<span>${items.length}</span></div>${items
+          .map((t) => {
+            const src = S.entries.find((e) => e.id === t.entryId);
+            return `<div class="task ${t.done ? 'done' : ''}" data-id="${t.id}">
+              <button class="t-check" aria-label="Toggle done"><span class="box"></span></button>
+              <div class="t-main"><div class="t-text">${esc(t.text)}</div>
+                <div class="t-meta">${t.due ? `<span class="due">${esc(fmtRelativeDue(t.due))}</span>` : ''}${src ? `<button class="t-src" data-src="${src.id}">from “${esc(src.title)}”</button>` : ''}</div></div>
+              ${t.due && !t.done ? `<a class="t-cal" href="${tasksMod.calendarUrl(t)}" target="_blank" rel="noopener" aria-label="Add to Google Calendar"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/></svg></a>` : ''}
+              <button class="t-del" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+            </div>`;
+          })
+          .join('')}</div>`)
+        .join('')
+    : `<div class="empty"><div class="empty-orn">☐</div>No plans yet.<br><small>Say things like “I need to call the bank on Friday” and they’ll land here.</small></div>`;
+  box.querySelectorAll('.task').forEach((row) => {
+    const id = row.dataset.id;
+    row.querySelector('.t-check').addEventListener('click', () => toggleTask(id));
+    row.querySelector('.t-del').addEventListener('click', async () => {
+      const t = S.tasks.find((x) => x.id === id);
+      await store.del('tasks', id);
+      S.tasks = await store.all('tasks');
+      paintTasks(); book.refresh();
+      toast('Task removed', { label: 'Undo', run: async () => { await store.put('tasks', t); S.tasks = await store.all('tasks'); paintTasks(); book.refresh(); } });
+    });
+    row.querySelector('.t-src')?.addEventListener('click', async (e) => { closeLayer(ledger); await wait(280); book.go(book.indexOfEntry(e.target.dataset.src)); });
+  });
+}
+async function toggleTask(id) {
+  const t = S.tasks.find((x) => x.id === id);
+  if (!t) return;
+  t.done = !t.done;
+  t.doneAt = t.done ? Date.now() : null;
+  await store.put('tasks', t);
+  haptic(t.done ? [5, 30, 5] : 4);
+  book.refresh();
+  if (ledger.classList.contains('open') && ledgerTab === 'tasks') paintTasks();
+}
+$('#task-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const inp = $('#task-input');
+  const raw = inp.value.trim();
+  if (!raw) return;
+  const { due } = nlp.parseDue(raw);
+  let text = nlp.stripDates(raw);
+  text = text.replace(/\s+(on|by|at)$/i, '');
+  await store.put('tasks', { id: uid(), entryId: null, text: text.charAt(0).toUpperCase() + text.slice(1), due, done: false, createdAt: Date.now() });
+  S.tasks = await store.all('tasks');
+  inp.value = '';
+  haptic(6);
+  paintTasks();
+});
+
+// ---------------------------------------------------------------- settings
+const settingsEl = $('#settings');
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+$('#btn-settings').addEventListener('click', () => { paintSettings(); openLayer(settingsEl, 'settings'); });
+
+function paintSettings() {
+  const st = S.settings;
+  const body = $('#settings-body');
+  body.innerHTML = `
+    <section class="set-sec">
+      <h3>Typeface</h3>
+      <div class="font-grid">${Object.entries(FONTS).map(([k, f]) => `<button class="font-card ${st.font === k ? 'on' : ''}" data-font="${k}" style="font-family:${f.family.replace(/"/g, "'")}"><span class="fc-sample" style="font-size:${22 * f.scale}px">What if we…</span><span class="fc-name">${f.name}</span></button>`).join('')}</div>
+    </section>
+    <section class="set-sec">
+      <h3>Room</h3>
+      <div class="theme-row">${Object.entries(THEMES).map(([k, t]) => `<button class="theme-card ${st.theme === k ? 'on' : ''}" data-room="${k}"><span class="sw">${t.sw.map((c) => `<i style="background:${c}"></i>`).join('')}</span><span>${t.name}</span></button>`).join('')}</div>
+    </section>
+    <section class="set-sec">
+      <h3>Paper</h3>
+      <div class="seg small" id="paper-seg">${['dots', 'lines', 'plain'].map((p) => `<button class="seg-btn ${st.paper === p ? 'active' : ''}" data-paper="${p}">${p}</button>`).join('')}</div>
+    </section>
+    <section class="set-sec">
+      <h3>Cover</h3>
+      <label class="row-input"><span>Name on cover</span><input id="set-owner" value="${esc(st.ownerName)}" placeholder="optional" maxlength="40" /></label>
+      <label class="row-input"><span>Volume</span><input id="set-volume" value="${esc(st.volume)}" maxlength="8" /></label>
+    </section>
+    <section class="set-sec">
+      <h3>Polish with Claude <span class="muted">· optional</span></h3>
+      <p class="muted small">Folio cleans up dictation offline. Add an Anthropic API key and Claude also rewrites rambles into clean prose, titles them, picks tags, finds plans and designs a sketch for the page. The key stays on this phone.</p>
+      <label class="row-input"><span>API key</span><input id="set-key" type="password" value="${esc(st.apiKey)}" placeholder="sk-ant-…" autocomplete="off" /></label>
+      <div class="row-toggle"><span>Use Claude when binding pages</span><button class="switch ${st.aiPolish ? 'on' : ''}" id="set-ai" role="switch" aria-checked="${st.aiPolish}"></button></div>
+      <button class="ghost-btn" id="set-test">Test key</button>
+    </section>
+    <section class="set-sec">
+      <h3>Reminders</h3>
+      <div class="row-toggle"><span>Notify me when plans are due</span><button class="switch ${st.reminders ? 'on' : ''}" id="set-rem" role="switch" aria-checked="${st.reminders}"></button></div>
+      <p class="muted small">Fires while Folio is open or next time you open it. For alarm-exact reminders, tap the calendar icon on a task to hand it to Google Calendar.</p>
+    </section>
+    <section class="set-sec">
+      <h3>Your pages</h3>
+      <div class="btn-row">
+        ${installEvt ? '<button class="ghost-btn" id="set-install">Install app</button>' : ''}
+        <button class="ghost-btn" id="set-export">Export</button>
+        <label class="ghost-btn">Import<input type="file" id="set-import" accept="application/json" hidden /></label>
+        <button class="ghost-btn danger" id="set-erase">Erase all</button>
+      </div>
+      <p class="muted small">${S.entries.length} pages · ${S.tasks.length} tasks · stored only on this device.</p>
+    </section>
+    <p class="colophon">Folio · bound by hand, ${new Date().getFullYear()}</p>`;
+
+  const save = (patch) => { S.settings = store.settings.set(patch); applyLook(); };
+  body.querySelectorAll('[data-font]').forEach((b) => b.addEventListener('click', () => { save({ font: b.dataset.font }); body.querySelectorAll('[data-font]').forEach((x) => x.classList.toggle('on', x === b)); haptic(4); }));
+  body.querySelectorAll('[data-room]').forEach((b) => b.addEventListener('click', () => { save({ theme: b.dataset.room }); body.querySelectorAll('[data-room]').forEach((x) => x.classList.toggle('on', x === b)); haptic(4); }));
+  body.querySelectorAll('[data-paper]').forEach((b) => b.addEventListener('click', () => { save({ paper: b.dataset.paper }); body.querySelectorAll('[data-paper]').forEach((x) => x.classList.toggle('active', x === b)); }));
+  $('#set-owner').addEventListener('change', (e) => save({ ownerName: e.target.value.trim() }));
+  $('#set-volume').addEventListener('change', (e) => save({ volume: e.target.value.trim() || 'I' }));
+  $('#set-key').addEventListener('change', (e) => save({ apiKey: e.target.value.trim() }));
+  $('#set-ai').addEventListener('click', (e) => { const on = !S.settings.aiPolish; save({ aiPolish: on }); e.target.classList.toggle('on', on); });
+  $('#set-test').addEventListener('click', async (e) => {
+    const key = $('#set-key').value.trim();
+    if (!key) return toast('Paste a key first');
+    save({ apiKey: key });
+    e.target.textContent = 'Testing…';
+    try { const { testKey } = await import('./ai.js'); await testKey(key); toast('Claude is connected ✦'); }
+    catch (err) { toast('That key did not work'); console.warn(err); }
+    e.target.textContent = 'Test key';
+  });
+  $('#set-rem').addEventListener('click', async (e) => {
+    let on = !S.settings.reminders;
+    if (on) on = await tasksMod.ensurePermission();
+    if (!on && !S.settings.reminders) toast('Notifications are blocked for Folio');
+    save({ reminders: on });
+    e.target.classList.toggle('on', on);
+    if (on) tasksMod.checkDue(S.tasks, { enabled: true });
+  });
+  $('#set-install')?.addEventListener('click', async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; paintSettings(); });
+  $('#set-export').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify({ app: 'folio', version: 1, exportedAt: new Date().toISOString(), entries: S.entries, tasks: S.tasks }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `folio-${dayKey(Date.now())}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+  $('#set-import').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      for (const en of data.entries || []) await store.put('entries', en);
+      for (const t of data.tasks || []) await store.put('tasks', t);
+      await reload();
+      toast(`Imported ${(data.entries || []).length} pages`);
+      paintSettings();
+    } catch { toast('That file is not a Folio export'); }
+  });
+  $('#set-erase').addEventListener('click', async (e) => {
+    if (e.target.dataset.armed !== '1') { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to erase'; setTimeout(() => { if (e.target.isConnected) { e.target.dataset.armed = ''; e.target.textContent = 'Erase all'; } }, 3000); return; }
+    await store.clear('entries'); await store.clear('tasks');
+    await reload({ goTo: 0 });
+    toast('Every page erased');
+    paintSettings();
+  });
+}
+
+// ---------------------------------------------------------------- first run
+async function seedIfEmpty() {
+  if (localStorage.getItem('folio:seeded')) return;
+  localStorage.setItem('folio:seeded', '1');
+  if ((await store.all('entries')).length) return;
+  const now = Date.now();
+  const body = `This is your book. Every thought you add becomes a page, dated and bound in order.
+
+- Tap the microphone and think out loud
+- Folio tidies the words and titles the page
+- Add tags, keep any plans it spots
+- Pick a sketch if one helps
+- Swipe like a real book to look back
+
+The ledger (top left) finds anything by word, #tag or day, and keeps your tasks. Settings (top right) changes the typeface, room and paper. Hold any page to edit or tear it out. This one too.`;
+  const entry = { id: uid(), createdAt: now - 60000, title: 'How this book works', body, tags: ['welcome'], source: 'text' };
+  entry.visual = { type: 'flow', data: { steps: ['Speak or type', 'Folio tidies', 'Tag & sketch', 'Bound in book', 'Swipe back'] } };
+  await store.put('entries', entry);
+}
+
+// ---------------------------------------------------------------- boot
+(async function boot() {
+  $('#today-label').textContent = `${DAYS[new Date().getDay()]} ${fmtShort(Date.now())}`;
+  applyLook();
+  store.persist();
+  await seedIfEmpty();
+  await reload({ goTo: 0 });
+  document.body.classList.add('ready');
+  await book.open();
+  if (S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true });
+  setInterval(() => S.settings.reminders && tasksMod.checkDue(S.tasks, { enabled: true }), 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.settings.reminders) tasksMod.checkDue(S.tasks, { enabled: true }); });
+  // deep links from the home-screen shortcuts
+  const p = new URLSearchParams(location.search);
+  if (p.get('do') === 'voice') setTimeout(startRecording, 300);
+  if (p.get('do') === 'write') setTimeout(() => openComposer(), 300);
+  if (p.get('do') === 'tasks') setTimeout(() => { openLayer(ledger, 'ledger'); setTab('tasks'); }, 300);
+  if (p.get('do')) history.replaceState(null, '', location.pathname);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
